@@ -2,15 +2,19 @@ package com.unciv.ui.components.input.controller
 
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g2d.Batch
+import com.badlogic.gdx.math.Rectangle
 import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.Stage
 import com.badlogic.gdx.scenes.scene2d.ui.Label
 import com.badlogic.gdx.scenes.scene2d.utils.Drawable
+import com.badlogic.gdx.utils.TimeUtils
+import com.unciv.UncivGame
 import com.unciv.ui.components.fonts.Fonts
 import com.unciv.ui.images.ImageGetter
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  *  Draws the controller layer's visuals on top of the stage, after `UncivStage.draw()`.
@@ -18,7 +22,7 @@ import kotlin.math.roundToInt
  *
  *  - Phase 0: the debug panel (Options > Debug > "Show controller debug overlay").
  *  - Phase 1: the virtual pointer, and the hold-to-end-turn progress bar on the Next Turn button.
- *  Later phases add the map reticle and the focus ring here.
+ *  - Phase 2: the map cursor's reticle (its hex outline is a [MapCursorHighlight] inside the map) and the focus ring.
  */
 object ControllerOverlay {
     private const val padding = 6f
@@ -42,20 +46,70 @@ object ControllerOverlay {
     private val holdBarFill = Color.GOLD
     private val holdBarPosition = Vector2()
 
+    // Map cursor reticle and focus ring, in stage units
+    private const val reticleOuterRadius = 6f
+    private const val reticleInnerRadius = 3.5f
+    private const val ringWidth = 3f
+    private const val ringGap = 2f
+    private val ringShadow = Color(0f, 0f, 0f, 0.6f)
+    private val ringBounds = Rectangle()
+
     fun draw(stage: Stage) {
         val showPointer = ControllerInput.isStarted && ControllerInput.pointer.isVisible
         val showDebug = ControllerInput.showDebugOverlay
         val holdTarget = ControllerInput.holdTarget
         val showHold = ControllerInput.startHold.isHolding && holdTarget != null && holdTarget.stage === stage
-        if (!showPointer && !showDebug && !showHold) return
+        val showReticle = ControllerInput.isStarted && ControllerInput.mode == ControllerMode.Map
+            && ControllerInput.mapCursor.isVisible && UncivGame.Current.worldScreen?.stage === stage
+        val focused = ControllerInput.focus.focused
+        val showRing = ControllerInput.isStarted && ControllerInput.mode == ControllerMode.Focus
+            && focused != null && focused.stage === stage
+        if (!showPointer && !showDebug && !showHold && !showReticle && !showRing) return
 
         val batch = stage.batch
         batch.projectionMatrix = stage.camera.combined
         batch.begin()
         if (showDebug) drawDebugPanel(stage, batch)
         if (showHold) drawHoldBar(batch, holdTarget, ControllerInput.startHold.progress)
+        if (showReticle) drawReticle(batch)
+        if (showRing) drawFocusRing(batch, focused)
         if (showPointer) drawPointer(stage, batch)
         batch.end()
+    }
+
+    /** A small dot at the map cursor's exact point; the hex outline shows the hovered hex. */
+    private fun drawReticle(batch: Batch) {
+        val cursor = ControllerInput.mapCursor
+        pointerPosition.set(cursor.x, cursor.y)
+        val circle = ImageGetter.getCircleDrawable()
+        drawDisc(batch, circle, reticleOuterRadius, pointerOutlineColor)
+        drawDisc(batch, circle, reticleInnerRadius, Color.GOLD)
+        batch.color = Color.WHITE
+    }
+
+    /** A gold outline, with a dark edge, just outside the focused actor; the actor itself is never modified. */
+    private fun drawFocusRing(batch: Batch, actor: Actor) {
+        FocusNavigator.stageBounds(actor, ringBounds)
+        // Gently pulse so it reads as "focus" rather than a selected state
+        val pulse = 0.75f + 0.25f * sin(TimeUtils.millis() % 1200L / 1200f * 2f * Math.PI.toFloat())
+        val dot = ImageGetter.getWhiteDotDrawable()
+        drawFrame(batch, dot, ringGap, ringWidth + 2f, ringShadow)
+        batch.setColor(Color.GOLD.r, Color.GOLD.g, Color.GOLD.b, pulse)
+        drawFrame(batch, dot, ringGap + 1f, ringWidth, null)
+        batch.color = Color.WHITE
+    }
+
+    /** Four bars of [width] around [ringBounds], [gap] outside it. [color] null keeps the batch color. */
+    private fun drawFrame(batch: Batch, dot: Drawable, gap: Float, width: Float, color: Color?) {
+        if (color != null) batch.color = color
+        val left = ringBounds.x - gap - width
+        val bottom = ringBounds.y - gap - width
+        val outerWidth = ringBounds.width + 2 * (gap + width)
+        val outerHeight = ringBounds.height + 2 * (gap + width)
+        dot.draw(batch, left, bottom, outerWidth, width)
+        dot.draw(batch, left, bottom + outerHeight - width, outerWidth, width)
+        dot.draw(batch, left, bottom + width, width, outerHeight - 2 * width)
+        dot.draw(batch, left + outerWidth - width, bottom + width, width, outerHeight - 2 * width)
     }
 
     /** A bar filling along the bottom of [target] while Start is held to end the turn. */
@@ -144,6 +198,16 @@ object ControllerOverlay {
         sb.append("\nPointer: ").append(pointer.x.toInt()).append(", ").append(pointer.y.toInt())
         sb.append(if (pointer.isVisible) " shown" else " hidden")
         if (pointer.heldButton != VirtualPointer.NO_BUTTON) sb.append(", button ").append(pointer.heldButton).append(" held")
+
+        sb.append("\nMode: ").append(ControllerInput.mode.name)
+        if (ControllerInput.modes.isPointerForced) sb.append(" (L3)")
+        val cursor = ControllerInput.mapCursor
+        sb.append("\nMap cursor: ").append(cursor.x.toInt()).append(", ").append(cursor.y.toInt())
+        sb.append(if (cursor.isVisible) " shown" else " hidden")
+        val hovered = cursor.hovered
+        if (hovered != null) sb.append(", hex ").append(hovered.tileView.position().toString())
+        val focused = ControllerInput.focus.focused
+        if (focused != null) sb.append("\nFocus: ").append(focused.javaClass.simpleName)
 
         val unknownAxis = ControllerInput.lastUnknownAxis
         if (unknownAxis != null)

@@ -59,6 +59,14 @@ class VirtualPointer(
         isVisible = false
     }
 
+    /** Shows the pointer at a screen position, e.g. where the map cursor was when L3 switched to Pointer mode. */
+    fun showAt(screenX: Float, screenY: Float) {
+        x = screenX
+        y = screenY
+        isPlaced = true
+        isVisible = true
+    }
+
     /** Per-frame update: moves the pointer with the left stick and scrolls with the right one. */
     fun update(
         target: InputProcessor?,
