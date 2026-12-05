@@ -121,6 +121,7 @@ project(":desktop") {
         "implementation"(rootProject.libs.coroutines.core)
         "implementation"(rootProject.libs.gdx.backend.desktop)
         "implementation"(gdxNatives("desktop"))
+        "implementation"(rootProject.libs.gdx.controllers.desktop) // controller fork
 
         "implementation"(rootProject.libs.gdx.tools) {
             exclude("com.badlogicgames.gdx", "gdx-backend-lwjgl")
@@ -175,6 +176,7 @@ if (getSdkPath() != null) {
             "implementation"(rootProject.libs.gdx)
             "implementation"(rootProject.libs.gdx.backend.android)
             "implementation"(rootProject.libs.coroutines.android)
+            "implementation"(rootProject.libs.gdx.controllers.android) // controller fork
             natives(gdxNatives("armeabi-v7a"))
             natives(gdxNatives("arm64-v8a"))
             natives(gdxNatives("x86"))
@@ -193,6 +195,7 @@ project(":core") {
         "implementation"(rootProject.libs.gdx)
         "implementation"(rootProject.libs.coroutines.core)
         "implementation"(rootProject.libs.kotlin.reflect)
+        "implementation"(rootProject.libs.gdx.controllers.core) // controller fork
 
         "implementation"(rootProject.libs.purity.annotations)
         // androidx isn't actually android-specific and core/desktop are safe to depend on it

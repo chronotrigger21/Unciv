@@ -9,3 +9,12 @@ the `controller` package, `ControllerSettings.kt`, `android/res-couch/`, and con
 
 | File | Where | Change | Why | Phase |
 | --- | --- | --- | --- | --- |
+| `gradle/libs.versions.toml` | `[versions]` after `gdx`; `[libraries]` after `gdx-backend-headless` | `gdxControllers = "2.2.4"` and three `gdx-controllers-*` library entries | Dependency versions | 0 |
+| `build.gradle.kts` | `project(":desktop")`, `project(":android")`, `project(":core")` dependency blocks | One `implementation(...gdx.controllers.*)` line each | Desktop gets SDL/Jamepad, Android its backend, core the API. Web gets nothing | 0 |
+| `android/build.gradle.kts` | `sourceSets` block; `buildTypes` block | `maybeCreate("couch").res.directories += "res-couch"`; `create("couch") { ... }` build type | Side-by-side install as "Unciv Couch" (`com.unciv.app.couch`) | 0 |
+| `desktop/src/com/unciv/app/desktop/DesktopLauncher.kt` | After `Fonts.fontImplementation = DesktopFont()` (+2 imports) | `ControllerSupport.starter = { GamepadBackend().start() }` | Wire the backend on desktop only | 0 |
+| `android/src/com/unciv/app/AndroidLauncher.kt` | After `Fonts.fontImplementation = AndroidFont()` (+1 import) | `ControllerSupport.starter = ::startAndroidControllers` (function in the fork's own `AndroidControllerStarter.kt`) | Wire the backend on Android; the starter also turns off `ignoreNoGamepadButtons` | 0 |
+| `core/src/com/unciv/UncivGame.kt` | `create()`, right after `settings = files.getGeneralSettings()` (+1 import) | `ControllerSupport.startIfEnabled()` | Start after settings are known; safe to call again on re-create | 0 |
+| `core/src/com/unciv/ui/screens/basescreen/UncivStage.kt` | `act()`, after `val delta = ...`; `draw()`, after `mouseOverDebugImpl?.draw(this)` (+2 imports) | `ControllerInput.tick()`; `ControllerOverlay.draw(this)` | Per-frame processing on the GL thread; overlay drawn on top of the stage | 0 |
+| `core/src/com/unciv/ui/popups/options/DebugTab.kt` | After the "Show FPS" checkbox (+1 import) | `addCheckbox("Show controller debug overlay", ControllerInput::showDebugOverlay)` | Phase 0 spike overlay toggle | 0 |
+| `core/src/com/unciv/models/metadata/GameSettings.kt` | After `var keyBindings = KeyboardBindings()` | `var controller = ControllerSettings()` | Persisted controller settings | 0 |

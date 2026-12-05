@@ -12,6 +12,8 @@ import com.unciv.UncivGame
 import com.unciv.logic.event.Event
 import com.unciv.logic.event.EventBus
 import com.unciv.ui.components.input.VirtualMouseButtonKeys
+import com.unciv.ui.components.input.controller.ControllerInput
+import com.unciv.ui.components.input.controller.ControllerOverlay
 import com.unciv.ui.crashhandling.wrapCrashHandling
 import com.unciv.ui.crashhandling.wrapCrashHandlingUnit
 import com.unciv.ui.screens.basescreen.BaseScreen.Companion.enableSceneDebug
@@ -83,6 +85,7 @@ class UncivStage(viewport: Viewport, batch: Batch = BaseScreen.batch) : Stage(vi
     override fun draw() {
         { super.draw() }.wrapCrashHandlingUnit()()
         mouseOverDebugImpl?.draw(this)
+        ControllerOverlay.draw(this) // controller fork
     }
 
     /** libGDX has no built-in way to disable/enable pointer enter/exit events. It is simply being done in [Stage.act]. So to disable this, we have
@@ -90,6 +93,7 @@ class UncivStage(viewport: Viewport, batch: Batch = BaseScreen.batch) : Stage(vi
     override fun act() = {
         /** We're replicating [Stage.act], so this value is simply taken from there */
         val delta = Gdx.graphics.deltaTime.coerceAtMost(1 / 30f)
+        ControllerInput.tick() // controller fork
 
         if (performPointerEnterExitEvents) {
             super.act(delta)

@@ -14,6 +14,7 @@ import com.unciv.logic.IdChecker
 import com.unciv.logic.files.SAVE_FILES_FOLDER
 import com.unciv.logic.files.UncivFiles
 import com.unciv.ui.components.fonts.Fonts
+import com.unciv.ui.components.input.controller.ControllerSupport
 import com.unciv.ui.screens.multiplayerscreens.AddFriendScreen
 import com.unciv.utils.Concurrency.runOnGLThread
 import com.unciv.utils.Dispatcher
@@ -42,6 +43,8 @@ open class AndroidLauncher : AndroidApplication() {
 
         // Setup Android fonts
         Fonts.fontImplementation = AndroidFont()
+
+        ControllerSupport.starter = ::startAndroidControllers // controller fork
 
         // Setup Android custom saver-loader
         UncivFiles.saverLoader = AndroidSaverLoader(this)

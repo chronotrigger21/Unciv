@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Controller fork: the "couch" build type installs beside the store version, so give it its own name -->
+    <string name="app_name">Unciv Couch</string>
+</resources>
