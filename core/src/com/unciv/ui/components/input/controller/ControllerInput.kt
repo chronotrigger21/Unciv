@@ -2,6 +2,7 @@ package com.unciv.ui.components.input.controller
 
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
+import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.utils.TimeUtils
 import com.unciv.UncivGame
@@ -10,12 +11,15 @@ import com.unciv.ui.components.input.KeyShortcutListener
 import com.unciv.ui.components.input.KeyboardBinding
 import com.unciv.ui.popups.activePopup
 import com.unciv.ui.screens.worldscreen.WorldScreen
+import kotlin.math.roundToInt
 
 /**
  *  Entry point of the controller layer: receives [PadEvent]s from the backend and processes them once per frame.
  *
- *  Phase 1: everything goes to Pointer mode ([VirtualPointer]); on the world screen Start, View, LB/RB and LT/RT
- *  also fire their keyboard bindings (Start needs a short hold when it would end the turn). Later phases add Map and Focus modes.
+ *  [ModeController] picks the mode every frame (Phase 2: Map on the world screen with no popup, Focus while in the unit
+ *  action bar, Pointer everywhere else, L3 to force Pointer) and input is routed to it:
+ *  [MapCursor] (Map), [FocusNavigator] (Focus) or [VirtualPointer] (Pointer). On the world screen Start, View, LB/RB and
+ *  LT/RT fire their keyboard bindings in every mode (Start needs a short hold when it would end the turn).
  *  This object must never reference [GamepadBackend]: it is reachable from the web build through `UncivStage`.
  */
 object ControllerInput {
@@ -25,6 +29,10 @@ object ControllerInput {
 
     val state = PadState()
     val pointer = VirtualPointer(PointerScrollFocus::scrolledAt)
+    val modes = ModeController()
+    val mapCursor = MapCursor()
+    val focus = FocusNavigator()
+    val mode get() = modes.mode
 
     /** Start held while the Next Turn button would end the turn; [ControllerOverlay] draws its progress on [holdTarget]. */
     val startHold = HoldTimer()
@@ -67,13 +75,18 @@ object ControllerInput {
         if (frame == lastTickFrame) return
         lastTickFrame = frame
 
+        updateMode()
         while (true) {
             val event = synchronized(queue) { queue.removeFirstOrNull() }
                 ?: break
             handle(event)
         }
         val delta = Gdx.graphics.deltaTime.coerceAtMost(MAX_DELTA)
-        updatePointer(delta)
+        when (modes.mode) {
+            ControllerMode.Pointer -> updatePointer(delta)
+            ControllerMode.Map -> updateMapCursor(delta)
+            ControllerMode.Focus -> updateFocus(delta)
+        }
         updateStartHold(delta)
     }
 
@@ -81,10 +94,39 @@ object ControllerInput {
     fun onStagePointerInput() {
         if (isSynthesizing) return
         pointer.hide()
+        mapCursor.hide()
+        focus.close()
+    }
+
+    /** Re-reads the context (screen, popup) and handles a mode change. Cheap; called every tick and after each button. */
+    private fun updateMode() {
+        val old = modes.mode
+        val screen = UncivGame.Current.screen
+        val popup = screen?.activePopup
+        modes.update(screen, popup, screen is WorldScreen, focus.isActive)
+        if (modes.contextChanged && focus.isActive) {
+            focus.close()
+            modes.update(screen, popup, screen is WorldScreen, false)
+        }
+        if (modes.mode != old) onModeChanged(old, modes.mode)
+    }
+
+    private fun onModeChanged(old: ControllerMode, new: ControllerMode) {
+        if (old == ControllerMode.Pointer) {
+            synthesize { pointer.releaseHeld(Gdx.input.inputProcessor) }
+            pointer.hide()
+        }
+        if (old == ControllerMode.Focus) focus.close()
+        // Leaving the map hides its highlight, but the cursor stays "in use", so A works right away when it's back
+        if (new == ControllerMode.Pointer) mapCursor.suspend()
     }
 
     private fun handle(event: PadEvent) {
-        state.apply(event)
+        // A trigger can be pressed twice over on Android: by its axis (our threshold) and by the library's own L2/R2
+        // button event (which only fires at exactly full travel). Only the first one counts; see PadState.
+        val button = buttonOf(event)
+        val wasPressed = button != null && state.isPressed(button)
+        val triggerEdge = state.apply(event)
         when (event) {
             is PadEvent.Connected -> {
                 if (event.device !in connected) connected.add(event.device)
@@ -98,16 +140,25 @@ object ControllerInput {
             is PadEvent.AxisMoved -> {
                 if (event.axis == null) lastUnknownAxis = event
                 noteInput(event)
+                if (triggerEdge == null) return
+                if (state.isPressed(triggerEdge)) buttonDown(triggerEdge)
+                else buttonUp(triggerEdge)
             }
             is PadEvent.ButtonDown -> {
                 noteInput(event)
-                if (event.button != null) buttonDown(event.button)
+                if (event.button != null && !wasPressed) buttonDown(event.button)
             }
             is PadEvent.ButtonUp -> {
                 noteInput(event)
-                if (event.button != null) buttonUp(event.button)
+                if (event.button != null && wasPressed) buttonUp(event.button)
             }
         }
+    }
+
+    private fun buttonOf(event: PadEvent): PadButton? = when (event) {
+        is PadEvent.ButtonDown -> event.button
+        is PadEvent.ButtonUp -> event.button
+        else -> null
     }
 
     private fun noteInput(event: PadEvent) {
@@ -117,6 +168,15 @@ object ControllerInput {
     }
 
     private fun buttonDown(button: PadButton) {
+        when (modes.mode) {
+            ControllerMode.Pointer -> pointerButtonDown(button)
+            ControllerMode.Map -> mapButtonDown(button)
+            ControllerMode.Focus -> focusButtonDown(button)
+        }
+        updateMode()
+    }
+
+    private fun pointerButtonDown(button: PadButton) {
         val action = ControllerLayout.pointer[button]
             ?: return
         val target = Gdx.input.inputProcessor
@@ -124,15 +184,111 @@ object ControllerInput {
             NavAction.Confirm -> synthesize { pointer.press(target, Input.Buttons.LEFT) }
             NavAction.Secondary -> synthesize { pointer.press(target, Input.Buttons.RIGHT) }
             NavAction.Cancel -> pressBack()
-            NavAction.TogglePointer -> synthesize { pointer.toggleVisible(target) }
-            NavAction.Primary -> pressStart()
-            NavAction.Menu -> dispatchOnWorldMap(KeyboardBinding.Menu)
-            NavAction.PrevUnit -> dispatchOnWorldMap(KeyboardBinding.PrevIdleButton)
-            NavAction.NextUnit -> dispatchOnWorldMap(KeyboardBinding.NextIdleButton)
-            NavAction.ZoomIn -> dispatchOnWorldMap(KeyboardBinding.ZoomIn)
-            NavAction.ZoomOut -> dispatchOnWorldMap(KeyboardBinding.ZoomOut)
+            NavAction.TogglePointer -> {
+                if (modes.isPointerForced) modes.releasePointer() // back to Map mode on the world screen
+                else synthesize { pointer.toggleVisible(target) }
+            }
+            else -> worldScreenButton(action)
+        }
+    }
+
+    private fun mapButtonDown(button: PadButton) {
+        val action = ControllerLayout.map[button]
+            ?: return
+        if (action == NavAction.TogglePointer) {
+            forcePointer(mapCursor.x, mapCursor.y)
+            return
+        }
+        val screen = worldMapScreen()
+            ?: return
+        val target = Gdx.input.inputProcessor
+        when (action) {
+            NavAction.Confirm -> synthesize { mapCursor.tap(screen, target, Input.Buttons.LEFT) }
+            NavAction.MoveHere -> synthesize { mapCursor.tap(screen, target, Input.Buttons.RIGHT) }
+            NavAction.Cancel -> pressBack()
+            NavAction.UnitActions -> focus.open(screen.unitActionsTable)
+            NavAction.Recenter -> mapCursor.recenter(screen)
+            else -> worldScreenButton(action)
+        }
+    }
+
+    private fun focusButtonDown(button: PadButton) {
+        val action = ControllerLayout.focus[button]
+        if (action == null) {
+            // Anything else leaves the action bar and does what it does on the map
+            focus.close()
+            updateMode()
+            if (modes.mode == ControllerMode.Map) mapButtonDown(button)
+            return
+        }
+        val settings = UncivGame.Current.settings.controller
+        when (action) {
+            NavAction.Up, NavAction.Down, NavAction.Left, NavAction.Right -> focus.press(action, settings)
+            NavAction.Confirm, NavAction.Secondary -> activateFocused(action == NavAction.Secondary)
+            NavAction.Cancel -> focus.close()
+            NavAction.TogglePointer -> {
+                val focused = focus.focused
+                if (focused == null) forcePointer(mapCursor.x, mapCursor.y)
+                else {
+                    focused.localToStageCoordinates(coords.set(focused.width / 2, focused.height / 2))
+                    forcePointer(coords.x, coords.y)
+                }
+            }
             else -> {}
         }
+    }
+
+    private fun activateFocused(secondary: Boolean) {
+        if (worldMapScreen() == null) return
+        var stay = true
+        synthesize { stay = focus.activate(secondary, ::tapAtStage) }
+        if (!stay) focus.close()
+    }
+
+    /** Start, View, LB/RB and LT/RT: the same in every mode, and only on the world screen with no popup open. */
+    private fun worldScreenButton(action: NavAction) {
+        val screen = worldMapScreen()
+            ?: return
+        val inMap = modes.mode == ControllerMode.Map
+        when (action) {
+            NavAction.Primary -> pressStart()
+            NavAction.Menu -> dispatch(screen, KeyboardBinding.Menu)
+            NavAction.PrevUnit, NavAction.NextUnit -> {
+                val tileBefore = screen.mapHolder.selectedTile
+                val unitBefore = screen.bottomUnitTable.selectedUnit
+                dispatch(screen, if (action == NavAction.PrevUnit) KeyboardBinding.PrevIdleButton else KeyboardBinding.NextIdleButton)
+                if (inMap) mapCursor.followSelection(screen, tileBefore, unitBefore)
+            }
+            NavAction.ZoomIn, NavAction.ZoomOut -> {
+                if (inMap) mapCursor.followDuringZoom()
+                dispatch(screen, if (action == NavAction.ZoomIn) KeyboardBinding.ZoomIn else KeyboardBinding.ZoomOut)
+            }
+            else -> {}
+        }
+    }
+
+    /** L3 from Map or Focus mode: Pointer mode, with the pointer shown at [stageX], [stageY] on the current screen. */
+    private fun forcePointer(stageX: Float, stageY: Float) {
+        val old = modes.mode
+        modes.forcePointer()
+        onModeChanged(old, ControllerMode.Pointer)
+        val screen = UncivGame.Current.screen
+            ?: return
+        screen.stage.stageToScreenCoordinates(coords.set(stageX, stageY))
+        pointer.showAt(coords.x, coords.y)
+    }
+
+    /** A synthesized tap (touch down and up, pointer 0) at a point in the current screen's stage coordinates. */
+    private fun tapAtStage(stageX: Float, stageY: Float) {
+        val target = Gdx.input.inputProcessor
+            ?: return
+        val screen = UncivGame.Current.screen
+            ?: return
+        screen.stage.stageToScreenCoordinates(coords.set(stageX, stageY))
+        val screenX = coords.x.roundToInt()
+        val screenY = coords.y.roundToInt()
+        target.touchDown(screenX, screenY, VirtualPointer.POINTER, Input.Buttons.LEFT)
+        target.touchUp(screenX, screenY, VirtualPointer.POINTER, Input.Buttons.LEFT)
     }
 
     private fun buttonUp(button: PadButton) {
@@ -145,6 +301,18 @@ object ControllerInput {
             NavAction.Primary -> startHold.cancel()
             else -> {}
         }
+    }
+
+    private fun updateMapCursor(delta: Float) {
+        val screen = UncivGame.Current.screen as? WorldScreen
+            ?: return
+        val inputEnabled = Gdx.input.inputProcessor === screen.stage
+        mapCursor.update(screen, state, delta, UncivGame.Current.settings.controller, inputEnabled)
+    }
+
+    private fun updateFocus(delta: Float) {
+        focus.update(state, delta, UncivGame.Current.settings.controller)
+        if (!focus.isActive) updateMode()
     }
 
     private fun updatePointer(delta: Float) {
@@ -192,16 +360,6 @@ object ControllerInput {
         if (startHold.update(delta)) dispatch(screen, KeyboardBinding.NextTurn)
     }
 
-    /**
-     *  Fires [binding] as if its key had been pressed, but only on the world screen with no popup open:
-     *  elsewhere the same key may mean something else (Next Turn's default key N starts a new game on the main menu).
-     */
-    private fun dispatchOnWorldMap(binding: KeyboardBinding) {
-        val screen = worldMapScreen()
-            ?: return
-        dispatch(screen, binding)
-    }
-
     /** The world screen, if it's showing with no popup open and input enabled; null otherwise. */
     private fun worldMapScreen(): WorldScreen? {
         val screen = UncivGame.Current.screen
@@ -218,6 +376,8 @@ object ControllerInput {
             return
         }
     }
+
+    private val coords = Vector2()
 
     private inline fun synthesize(action: () -> Unit) {
         isSynthesizing = true

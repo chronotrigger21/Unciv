@@ -18,4 +18,36 @@ object ControllerLayout {
         PadButton.RT to NavAction.ZoomIn,
         PadButton.L3 to NavAction.TogglePointer,
     )
+
+    /** Map mode: the world screen with no popup open. The d-pad does nothing yet (Phase 4 moves it into the HUD). */
+    val map: Map<PadButton, NavAction> = mapOf(
+        PadButton.A to NavAction.Confirm,
+        PadButton.X to NavAction.MoveHere,
+        PadButton.B to NavAction.Cancel,
+        PadButton.Y to NavAction.UnitActions,
+        PadButton.Start to NavAction.Primary,
+        PadButton.View to NavAction.Menu,
+        PadButton.LB to NavAction.PrevUnit,
+        PadButton.RB to NavAction.NextUnit,
+        PadButton.LT to NavAction.ZoomOut,
+        PadButton.RT to NavAction.ZoomIn,
+        PadButton.R3 to NavAction.Recenter,
+        PadButton.L3 to NavAction.TogglePointer,
+    )
+
+    /**
+     *  Focus mode. Phase 2 only focuses the unit action bar (Y on the map): Y goes back to the map like B.
+     *  Buttons not listed here leave Focus mode and act as in [map].
+     */
+    val focus: Map<PadButton, NavAction> = mapOf(
+        PadButton.A to NavAction.Confirm,
+        PadButton.X to NavAction.Secondary,
+        PadButton.B to NavAction.Cancel,
+        PadButton.Y to NavAction.Cancel,
+        PadButton.DpadUp to NavAction.Up,
+        PadButton.DpadDown to NavAction.Down,
+        PadButton.DpadLeft to NavAction.Left,
+        PadButton.DpadRight to NavAction.Right,
+        PadButton.L3 to NavAction.TogglePointer,
+    )
 }

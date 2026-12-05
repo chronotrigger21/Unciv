@@ -81,7 +81,8 @@ class GamepadBackend(
         code == mapping.axisRightX -> PadAxis.RightX
         code == mapping.axisRightY -> PadAxis.RightY
         // Desktop (Jamepad/SDL) has no trigger buttons in its mapping: the triggers are axes 4 and 5.
-        // Android turns analog triggers into button presses itself, and sets buttonL2/R2.
+        // Android's mapping sets buttonL2/R2 instead and drops the trigger axes, reporting a press only at full travel,
+        // so the Android starter feeds the raw trigger values to ControllerInput itself (AndroidControllerStarter.kt).
         mapping.buttonL2 != ControllerMapping.UNDEFINED -> null
         code == JAMEPAD_TRIGGER_LEFT -> PadAxis.LeftTrigger
         code == JAMEPAD_TRIGGER_RIGHT -> PadAxis.RightTrigger
