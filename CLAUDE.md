@@ -42,11 +42,11 @@ libfontconfig so the font-dependent tests pass headless.
 - Launch it and turn on the controller debug overlay by tapping through Options: unciv-odin-overlay [screenshot.png]
 - Screenshot: adb exec-out screencap -p > shot.png   (1920x1080 landscape; `adb shell input tap/swipe` use the same coordinates)
 - Raw controller events: adb shell getevent -lt /dev/input/event7   (the "Xbox Wireless Controller" device; check with getevent -p)
-- Never `pkill -f` with a pattern that also appears in your own command line: it kills the shell running it
 - Device logs: adb logcat -s Unciv (or filter by the app's pid)
 - Web compile check (only before an upstream PR): ugradle -Pweb :web:compileKotlin
 - Never run desktop:run here (no display).
-- Kill stray Kotlin compile daemons after long sessions: pkill -f KotlinCompileDaemon
+- Kill stray Kotlin compile daemons after long sessions: pkill -f '[K]otlinCompileDaemon'
+  (always bracket the first letter with pkill -f: a plain pattern also matches the shell running the command and kills it)
 
 ## Testing expectations
 - Pure logic (spatial scoring, layouts, deadzone and repeat timing) gets JUnit tests under
