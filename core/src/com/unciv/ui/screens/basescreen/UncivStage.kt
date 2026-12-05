@@ -107,6 +107,7 @@ class UncivStage(viewport: Viewport, batch: Batch = BaseScreen.batch) : Stage(vi
 
     override fun touchDown(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
         mouseOverDebugImpl?.touchDown(this, screenX, screenY, pointer, button)
+        ControllerInput.onStagePointerInput() // controller fork
         if (VirtualMouseButtonKeys.fromButton(button)?.keyDown() == true) return true
         return { super.touchDown(screenX, screenY, pointer, button) }.wrapCrashHandling()() ?: true
     }
@@ -120,7 +121,7 @@ class UncivStage(viewport: Viewport, batch: Batch = BaseScreen.batch) : Stage(vi
     }
 
     override fun mouseMoved(screenX: Int, screenY: Int) =
-            { super.mouseMoved(screenX, screenY) }.wrapCrashHandling()() ?: true
+            { ControllerInput.onStagePointerInput(); super.mouseMoved(screenX, screenY) }.wrapCrashHandling()() ?: true // controller fork
 
     override fun scrolled(amountX: Float, amountY: Float) =
             { super.scrolled(amountX, amountY) }.wrapCrashHandling()() ?: true
