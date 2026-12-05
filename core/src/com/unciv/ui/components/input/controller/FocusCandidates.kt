@@ -12,6 +12,7 @@ import com.badlogic.gdx.scenes.scene2d.ui.Slider
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton
 import com.badlogic.gdx.scenes.scene2d.ui.TextField
 import com.badlogic.gdx.scenes.scene2d.utils.Disableable
+import com.unciv.ui.components.input.ActivationTypes
 import com.unciv.ui.components.input.ActorAttachments
 import com.unciv.ui.components.input.KeyCharAndCode
 import com.unciv.ui.components.input.KeyboardBinding
@@ -38,6 +39,8 @@ class FocusCandidates {
     /** Per candidate: the scroll pane that hides it completely, or null if it's at least partly visible. */
     val clips = ArrayList<ScrollPane?>()
     val size get() = actors.size
+    /** A subtree never walked, e.g. the world map holder when the whole world screen is the root (Map mode owns it). */
+    var excluded: Actor? = null
 
     private val rectPool = ArrayList<Rectangle>()
     private val paneRect = Rectangle()
@@ -64,6 +67,7 @@ class FocusCandidates {
         for (child in group.children) {
             if (!child.isVisible) continue
             if (child is TileGroupMap<*>) continue
+            if (child === excluded) continue
             if (isCandidate(child)) {
                 add(child)
                 continue
@@ -75,6 +79,7 @@ class FocusCandidates {
     private fun add(actor: Actor) {
         val stage = actor.stage
             ?: return
+        if (actors.isNotEmpty() && isSameTarget(actors[actors.size - 1], actor)) return
         val rect = if (rectPool.isEmpty()) Rectangle() else rectPool.removeAt(rectPool.size - 1)
         stageBounds(actor, rect)
         val clip = clippingPane(actor, rect)
@@ -89,6 +94,22 @@ class FocusCandidates {
         clips.add(clip)
     }
 
+    /**
+     *  [second] is the same target as [first], the candidate just before it: siblings whose tap does exactly the same
+     *  (the same action instances), like the world screen's top-bar stats, where the icon and the label each get the
+     *  same onClick. Focus stops on the first one only.
+     */
+    private fun isSameTarget(first: Actor, second: Actor): Boolean {
+        if (first.parent !== second.parent) return false
+        val firstTaps = ActorAttachments.getOrNull(first)?.activationActions?.get(ActivationTypes.Tap)
+            ?: return false
+        val secondTaps = ActorAttachments.getOrNull(second)?.activationActions?.get(ActivationTypes.Tap)
+            ?: return false
+        if (firstTaps.isEmpty() || firstTaps.size != secondTaps.size) return false
+        for (index in firstTaps.indices) if (firstTaps[index] !== secondTaps[index]) return false
+        return true
+    }
+
     /** The innermost scroll pane around [actor] whose bounds don't overlap [rect] at all, or null. */
     private fun clippingPane(actor: Actor, rect: Rectangle): ScrollPane? {
         var parent = actor.parent
@@ -101,9 +122,9 @@ class FocusCandidates {
 
     /**
      *  Index of the best candidate in [direction] from [from] (which may or may not be a candidate), or -1.
-     *  With [within], only candidates inside that group count.
+     *  With [within], only candidates inside that group count; with [accept], only those whose stage bounds it accepts.
      */
-    fun best(from: Actor, direction: NavAction, within: Group? = null): Int {
+    fun best(from: Actor, direction: NavAction, within: Group? = null, accept: ((Rectangle) -> Boolean)? = null): Int {
         val fromRect = stageBounds(from, Rectangle())
         val others = ArrayList<Rectangle>(size)
         val otherClips = ArrayList<Any?>(size)
@@ -111,6 +132,7 @@ class FocusCandidates {
         for (index in actors.indices) {
             if (actors[index] === from) continue
             if (within != null && !actors[index].isDescendantOf(within)) continue
+            if (accept != null && !accept(rects[index])) continue
             others.add(rects[index])
             otherClips.add(clips[index])
             otherIndices.add(index)
@@ -144,14 +166,19 @@ class FocusCandidates {
     }
 
     companion object {
-        fun isCandidate(actor: Actor): Boolean {
+        /**
+         *  Whether [actor] can take focus. [allowDisabled] keeps a widget that is disabled (or made untouchable) after it
+         *  took focus: the religion pickers disable the belief button the player just selected, and the ring must stay
+         *  on it rather than jump to its neighbor. Moving never enters a disabled widget.
+         */
+        fun isCandidate(actor: Actor, allowDisabled: Boolean = false): Boolean {
             if (actor.width <= 0f || actor.height <= 0f) return false
             // Tables are childrenOnly-touchable, yet touches on their children reach their listeners (e.g. a Civilopedia
             // link line with onClick), so only Touchable.disabled rules an actor out
-            if (actor.touchable == Touchable.disabled) return false
+            if (actor.touchable == Touchable.disabled && !allowDisabled) return false
             // One target for its slider and +/- buttons
-            if (actor is UncivSlider) return !actor.isDisabled
-            if (actor is Disableable && actor.isDisabled) return false
+            if (actor is UncivSlider) return allowDisabled || !actor.isDisabled
+            if (actor is Disableable && actor.isDisabled && !allowDisabled) return false
             if (actor is Button || actor is SelectBox<*> || actor is Slider || actor is TextField) return true
             val attachments = ActorAttachments.getOrNull(actor)
                 ?: return false

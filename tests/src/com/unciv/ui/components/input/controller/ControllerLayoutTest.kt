@@ -72,9 +72,29 @@ class ControllerLayoutTest {
         assertEquals(NavAction.PageDown, popup[PadButton.RT])
         assertEquals(NavAction.Down, popup[PadButton.DpadDown])
         assertEquals(NavAction.TogglePointer, popup[PadButton.L3])
+        assertEquals(NavAction.PrevTab, popup[PadButton.LB])
+        assertEquals(NavAction.NextTab, popup[PadButton.RB])
         // World-screen buttons do nothing while a popup is open
         assertNull(popup[PadButton.Start])
-        assertNull(popup[PadButton.LB])
+        assertNull(popup[PadButton.View])
         assertEquals(popup.size, popup.values.toSet().size)
+    }
+
+    @Test
+    fun mapDpadEntersTheHud() {
+        val map = ControllerLayout.map
+        assertEquals(NavAction.Up, map[PadButton.DpadUp])
+        assertEquals(NavAction.Down, map[PadButton.DpadDown])
+        assertEquals(NavAction.Left, map[PadButton.DpadLeft])
+        assertEquals(NavAction.Right, map[PadButton.DpadRight])
+    }
+
+    @Test
+    fun screenFocusIsPopupFocusPlusStart() {
+        val screen = ControllerLayout.screenFocus
+        for ((button, action) in ControllerLayout.popupFocus) assertEquals(action, screen[button])
+        assertEquals(NavAction.Primary, screen[PadButton.Start])
+        assertNull(screen[PadButton.View])
+        assertNull(screen[PadButton.Y])
     }
 }

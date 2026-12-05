@@ -11,7 +11,8 @@ enum class ControllerMode { Map, Focus, Pointer }
  *  update, so it needs no hooks and can't fall out of sync:
  *  - Any popup: Focus mode, limited to the popup.
  *  - World screen with no popup: Map mode, or Focus mode while the player is in the unit action bar (Y).
- *  - Any other screen: Pointer mode (until Phase 4 gives screens focus support).
+ *  - Any other screen: Focus mode while the focus navigator is open on it, i.e. it has candidates and isn't
+ *    [FocusHints.isPointerOnly] (the map editor); otherwise Pointer mode.
  *  - L3 forces Pointer mode until it's pressed again or the context (screen or popup) changes.
  *
  *  [memory] remembers the focus per context (the popup, else the screen), so leaving a popup puts focus back where it was.
@@ -62,8 +63,8 @@ class ModeController {
         fun pick(isWorldScreen: Boolean, hasPopup: Boolean, isPointerForced: Boolean, isFocusActive: Boolean): ControllerMode {
             if (isPointerForced) return ControllerMode.Pointer
             if (hasPopup) return ControllerMode.Focus
-            if (!isWorldScreen) return ControllerMode.Pointer
             if (isFocusActive) return ControllerMode.Focus
+            if (!isWorldScreen) return ControllerMode.Pointer
             return ControllerMode.Map
         }
     }

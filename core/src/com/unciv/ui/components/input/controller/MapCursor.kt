@@ -47,7 +47,9 @@ class MapCursor {
     var hovered: WorldTileGroup? = null
         private set
 
-    private var isPlaced = false
+    /** False until the first Map-mode frame puts the cursor in the screen's center. */
+    var isPlaced = false
+        private set
     private val highlight = MapCursorHighlight()
 
     /** Tile group the cursor is following while the camera scrolls or zooms, and the cursor's offset inside it. */

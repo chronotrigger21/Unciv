@@ -71,4 +71,16 @@ object FocusMath {
         }
         return target.coerceIn(0, size - 1)
     }
+
+    /**
+     *  The page indices LB / RB should try, in order, from the [active] page of [count]: the next ones after it ([forward])
+     *  or the previous ones before it, nearest first, so disabled pages can be skipped. Never wraps. With no active page
+     *  (-1), forward starts at the first page and backward at the last.
+     */
+    fun tabOrder(active: Int, count: Int, forward: Boolean): List<Int> {
+        if (count <= 0) return emptyList()
+        if (forward) return ((active + 1).coerceAtLeast(0) until count).toList()
+        val start = if (active < 0) count - 1 else active - 1
+        return (start downTo 0).toList()
+    }
 }

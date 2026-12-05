@@ -19,6 +19,8 @@ class ModeControllerTest {
         assertEquals(ControllerMode.Focus, ModeController.pick(isWorldScreen = true, hasPopup = true, isPointerForced = false, isFocusActive = false))
         assertEquals(ControllerMode.Focus, ModeController.pick(isWorldScreen = false, hasPopup = true, isPointerForced = false, isFocusActive = false))
         assertEquals(ControllerMode.Pointer, ModeController.pick(isWorldScreen = false, hasPopup = false, isPointerForced = false, isFocusActive = false))
+        assertEquals(ControllerMode.Focus, ModeController.pick(isWorldScreen = false, hasPopup = false, isPointerForced = false, isFocusActive = true))
+        assertEquals(ControllerMode.Pointer, ModeController.pick(isWorldScreen = false, hasPopup = false, isPointerForced = true, isFocusActive = true))
         assertEquals(ControllerMode.Pointer, ModeController.pick(isWorldScreen = false, hasPopup = true, isPointerForced = true, isFocusActive = false))
         assertEquals(ControllerMode.Pointer, ModeController.pick(isWorldScreen = true, hasPopup = false, isPointerForced = true, isFocusActive = true))
     }
@@ -72,6 +74,17 @@ class ModeControllerTest {
     fun popupsOnOtherScreensUseFocusAndReturnToPointer() {
         assertEquals(ControllerMode.Pointer, modes.update(otherScreen, null, isWorldScreen = false, isFocusActive = false))
         assertEquals(ControllerMode.Focus, modes.update(otherScreen, popup, isWorldScreen = false, isFocusActive = true))
+        assertEquals(ControllerMode.Pointer, modes.update(otherScreen, null, isWorldScreen = false, isFocusActive = false))
+    }
+
+    @Test
+    fun screensWithFocusUseFocusAndL3StillForcesPointer() {
+        assertEquals(ControllerMode.Focus, modes.update(otherScreen, null, isWorldScreen = false, isFocusActive = true))
+        modes.forcePointer()
+        assertEquals(ControllerMode.Pointer, modes.update(otherScreen, null, isWorldScreen = false, isFocusActive = true))
+        modes.releasePointer()
+        assertEquals(ControllerMode.Focus, modes.update(otherScreen, null, isWorldScreen = false, isFocusActive = true))
+        // Focus gave up (no candidates, or a pointer-only screen): Pointer is the fallback
         assertEquals(ControllerMode.Pointer, modes.update(otherScreen, null, isWorldScreen = false, isFocusActive = false))
     }
 }

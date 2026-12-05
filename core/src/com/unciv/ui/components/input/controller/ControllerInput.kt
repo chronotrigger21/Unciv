@@ -22,8 +22,8 @@ import kotlin.math.roundToInt
 /**
  *  Entry point of the controller layer: receives [PadEvent]s from the backend and processes them once per frame.
  *
- *  [ModeController] picks the mode every frame (Focus in popups, Map on the world screen with no popup or Focus while in
- *  the unit action bar, Pointer everywhere else, L3 to force Pointer) and input is routed to it:
+ *  [ModeController] picks the mode every frame (Focus in popups and on screens with focus support, Map on the world
+ *  screen with no popup or Focus while in its HUD, Pointer everywhere else, L3 to force Pointer) and input is routed to it:
  *  [MapCursor] (Map), [FocusNavigator] (Focus) or [VirtualPointer] (Pointer). On the world screen Start, View, LB/RB and
  *  LT/RT fire their keyboard bindings in every mode (Start needs a short hold when it would end the turn).
  *  This object must never reference [GamepadBackend]: it is reachable from the web build through `UncivStage`.
@@ -120,8 +120,9 @@ object ControllerInput {
 
     /**
      *  The screen or popup changed: remember where focus was in the context being left, then focus the new one, restoring
-     *  its remembered focus if it has one. A popup gets its default focus; the world screen returns to the unit action
-     *  bar only if that's where focus was, otherwise to the map cursor, which never moved.
+     *  its remembered focus if it has one. A popup gets its default focus, and so does any other screen unless it is
+     *  [FocusHints.isPointerOnly]; the world screen returns to the HUD only if that's where focus was, otherwise to the
+     *  map cursor, which never moved.
      */
     private fun switchFocusContext(leaving: Any?, screen: BaseScreen?, popup: Popup?) {
         if (leaving != null) {
@@ -139,14 +140,24 @@ object ControllerInput {
             ?: return
         val saved = modes.memory.recall(context)
         if (popup != null) {
-            if (saved == null) focus.open(popup, FocusScope.Popup)
-            else focus.open(popup, FocusScope.Popup, saved.actor as? Actor, saved.centerX, saved.centerY)
+            if (saved == null) focus.open(popup, FocusScope.Popup, context = popup)
+            else focus.open(popup, FocusScope.Popup, saved.actor as? Actor, saved.centerX, saved.centerY, context = popup)
+            return
+        }
+        if (screen == null) return
+        if (screen !is WorldScreen) {
+            if (FocusHints.isPointerOnly(screen)) return
+            if (saved == null) focus.open(screen.stage.root, FocusScope.Screen, context = screen)
+            else focus.open(screen.stage.root, FocusScope.Screen, saved.actor as? Actor, saved.centerX, saved.centerY, context = screen)
             return
         }
         val container = saved?.container as? Group
             ?: return
         if (container.stage == null || !FocusCandidates.isShown(container)) return
-        focus.open(container, FocusScope.Hud, saved.actor as? Actor, saved.centerX, saved.centerY)
+        // The whole HUD (d-pad from the map) or just the unit action bar (Y)
+        val wholeHud = container === screen.stage.root
+        focus.open(container, FocusScope.Hud, saved.actor as? Actor, saved.centerX, saved.centerY, context = screen,
+            excluded = if (wholeHud) screen.mapHolder else null, exitsToMap = wholeHud)
     }
 
     private fun onModeChanged(old: ControllerMode, new: ControllerMode) {
@@ -156,8 +167,9 @@ object ControllerInput {
         }
         // Focus stays open under a forced Pointer mode, so L3 returns to it; back on the map it has no business
         if (new == ControllerMode.Map) focus.close()
-        // Leaving the map hides its highlight, but the cursor stays "in use", so A works right away when it's back
-        if (new == ControllerMode.Pointer || (new == ControllerMode.Focus && focus.scope == FocusScope.Popup)) mapCursor.suspend()
+        // Leaving the map hides its highlight, but the cursor stays "in use", so A works right away when it's back.
+        // In the world screen's HUD it stays visible: that's where B or the d-pad returns to.
+        if (new == ControllerMode.Pointer || (new == ControllerMode.Focus && focus.scope != FocusScope.Hud)) mapCursor.suspend()
     }
 
     private fun handle(event: PadEvent) {
@@ -245,17 +257,37 @@ object ControllerInput {
             NavAction.Confirm -> synthesize { mapCursor.tap(screen, target, Input.Buttons.LEFT) }
             NavAction.MoveHere -> synthesize { mapCursor.tap(screen, target, Input.Buttons.RIGHT) }
             NavAction.Cancel -> pressBack()
-            NavAction.UnitActions -> focus.open(screen.unitActionsTable, FocusScope.Hud)
+            NavAction.UnitActions -> focus.open(screen.unitActionsTable, FocusScope.Hud, context = screen)
             NavAction.Recenter -> mapCursor.recenter(screen)
+            NavAction.Up, NavAction.Down, NavAction.Left, NavAction.Right -> enterHud(screen, action)
             else -> worldScreenButton(action)
         }
     }
 
+    /**
+     *  The d-pad in Map mode: focus the HUD widget in [direction] from the map cursor (or the screen's center if the
+     *  cursor was never placed). Nothing happens if there's none that way.
+     */
+    private fun enterHud(screen: WorldScreen, direction: NavAction) {
+        val stage = screen.stage
+        val placed = mapCursor.isPlaced
+        val fromX = if (placed) mapCursor.x else stage.width / 2
+        val fromY = if (placed) mapCursor.y else stage.height / 2
+        focus.openFromMap(stage.root, screen.mapHolder, screen, fromX, fromY, direction,
+            UncivGame.Current.settings.controller.repeatDelay)
+    }
+
     private fun focusButtonDown(button: PadButton) {
         val inPopup = focus.scope == FocusScope.Popup
-        val action = (if (inPopup) ControllerLayout.popupFocus else ControllerLayout.focus)[button]
+        val onScreen = focus.scope == FocusScope.Screen
+        val layout = when (focus.scope) {
+            FocusScope.Popup -> ControllerLayout.popupFocus
+            FocusScope.Screen -> ControllerLayout.screenFocus
+            FocusScope.Hud -> ControllerLayout.focus
+        }
+        val action = layout[button]
         if (action == null) {
-            if (inPopup) return
+            if (inPopup || onScreen) return
             // Anything else leaves the action bar and does what it does on the map
             focus.close()
             updateMode()
@@ -268,10 +300,12 @@ object ControllerInput {
             NavAction.Confirm, NavAction.Secondary -> activateFocused(action == NavAction.Secondary)
             NavAction.Cancel -> {
                 if (focus.cancel()) return
-                if (inPopup) pressBack()
+                if (inPopup || onScreen) pressBack()
                 else focus.close()
             }
             NavAction.PageUp, NavAction.PageDown -> focus.page(action == NavAction.PageDown)
+            NavAction.PrevTab, NavAction.NextTab -> synthesize { focus.stepTabs(action == NavAction.NextTab) }
+            NavAction.Primary -> pressPrimary()
             NavAction.TogglePointer -> {
                 val focused = focus.focused
                 if (focused == null) forcePointer(mapCursor.x, mapCursor.y)
@@ -291,8 +325,17 @@ object ControllerInput {
         if (Gdx.input.inputProcessor !== stage) return
         var stay = true
         synthesize { stay = focus.activate(secondary, ::tapAtStage) }
-        // Leaving the action bar waits two frames: if the action opened a popup, focus comes back here when it closes
-        if (!stay && focus.scope == FocusScope.Hud) focus.closeSoon()
+        // Leaving the action bar waits two frames: if the action opened a popup, focus comes back here when it closes.
+        // The whole HUD (d-pad from the map) stays open: B or the d-pad toward the map leaves it.
+        if (!stay && focus.scope == FocusScope.Hud && !focus.exitsToMap) focus.closeSoon()
+    }
+
+    /** Start on a screen: its main button ([FocusHint.primary]), if it has one and it's enabled. */
+    private fun pressPrimary() {
+        val stage = focus.container?.stage
+            ?: return
+        if (Gdx.input.inputProcessor !== stage) return
+        synthesize { focus.pressPrimary(::tapAtStage) }
     }
 
     /** Start, View, LB/RB and LT/RT: the same in every mode, and only on the world screen with no popup open. */

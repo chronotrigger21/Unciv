@@ -90,4 +90,21 @@ class FocusScrollingTest {
         val left = tabLeft(4)
         assertTrue("tab 4 at $left, scrollX ${tabBar.scrollX}", left >= -0.5f && left <= 50f)
     }
+
+    @Test
+    fun scrollPaneByMovesThatPaneAndClamps() {
+        pane.scrollY = 0f
+        FocusScrolling.scrollPaneBy(pane, 0f, 120f)
+        assertTrue("scrollY ${pane.scrollY}", pane.scrollY == 120f)
+        FocusScrolling.scrollPaneBy(pane, 0f, 5000f)
+        assertTrue("scrollY ${pane.scrollY}", pane.scrollY == pane.maxY)
+    }
+
+    @Test
+    fun pagePaneStopsAtTheEnd() {
+        pane.scrollY = pane.maxY
+        assertTrue(!FocusScrolling.pagePane(pane, NavAction.Down))
+        assertTrue(FocusScrolling.pagePane(pane, NavAction.Up))
+        assertTrue("scrollY ${pane.scrollY}", pane.scrollY < pane.maxY)
+    }
 }

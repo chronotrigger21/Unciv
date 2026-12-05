@@ -17,8 +17,11 @@ import com.unciv.ui.components.input.KeyboardBindings
 import com.unciv.ui.components.input.activate
 import com.unciv.ui.components.widgets.UncivSlider
 
-/** What Focus mode is focusing: the world screen's HUD (Phase 2/3: the unit action bar) or a popup. */
-enum class FocusScope { Hud, Popup }
+/**
+ *  What Focus mode is focusing: the world screen's HUD (the unit action bar after Y, or the whole HUD after the d-pad
+ *  left the map), a popup, or a whole screen other than the world map.
+ */
+enum class FocusScope { Hud, Popup, Screen }
 
 /**
  *  Focus mode: a highlight that the d-pad or left stick moves between the widgets under one root.
@@ -31,6 +34,11 @@ enum class FocusScope { Hud, Popup }
  *    ends editing. Sliders change by one step with left/right (up/down when vertical). X sends a right-click / long press.
  *  - Popups default to their Confirm-bound button ([FocusCandidates.defaultIndex]). The unit action bar starts on its
  *    first button and is left after an action, as in Phase 2.
+ *  - Screens wait [SCREEN_SETTLE_SECONDS] before picking their default (screens scroll to their starting point a frame
+ *    or two after they show) and give up after [SCREEN_WAIT_SECONDS] without candidates (then Pointer mode takes over).
+ *  - [FocusHints] for the [hintContext] (the screen or popup) can set the default, explicit neighbors, Start's button
+ *    and LB / RB.
+ *  - The whole world-screen HUD ([openFromMap]) hands back to the map when a move would cross it ([HudRules]).
  *  - [ControllerOverlay] draws the ring from [ringBounds].
  */
 class FocusNavigator {
@@ -43,6 +51,12 @@ class FocusNavigator {
     var focused: Actor? = null
         private set
     val isActive get() = container != null
+    /** The screen or popup whose [FocusHints] apply. */
+    var hintContext: Any? = null
+        private set
+    /** The whole world-screen HUD: a d-pad move toward the map leaves Focus mode ([HudRules.decide]). */
+    var exitsToMap = false
+        private set
     /** False after real touch input: the ring is hidden, and the next d-pad or A press only shows it again. */
     var isRingVisible = true
         private set
@@ -56,6 +70,8 @@ class FocusNavigator {
     private var sinceCollect = 0f
     /** After an action in the unit action bar: close after this many frames, unless a popup took over first. */
     private var closeAfterFrames = 0
+    /** Screen scope: seconds since it opened without focus. */
+    private var waited = 0f
     /** Center of the last focused widget in stage coordinates, to find its neighbor if it disappears. */
     private var lastCenterX = 0f
     private var lastCenterY = 0f
@@ -67,13 +83,20 @@ class FocusNavigator {
      *  ([preferredX], [preferredY]) if given, else the default. A HUD root with no candidates stays off (returns false);
      *  a popup stays on and waits for its content.
      */
-    fun open(root: Group, scope: FocusScope, preferred: Actor? = null, preferredX: Float = Float.NaN, preferredY: Float = Float.NaN): Boolean {
+    fun open(root: Group, scope: FocusScope, preferred: Actor? = null, preferredX: Float = Float.NaN, preferredY: Float = Float.NaN,
+             context: Any? = null, excluded: Actor? = null, exitsToMap: Boolean = false): Boolean {
         close()
         container = root
         this.scope = scope
+        hintContext = context
+        candidates.excluded = excluded
+        this.exitsToMap = exitsToMap
         candidates.collect(root)
+        FocusDebug.dumpCandidates("open $scope ${FocusDebug.describe(root)}", candidates)
         var index = candidates.indexOf(preferred)
         if (index < 0 && !preferredX.isNaN()) index = candidates.nearestIndex(preferredX, preferredY)
+        // A screen picks its default once it has settled (see update)
+        if (scope == FocusScope.Screen && index < 0) return true
         if (index < 0) index = defaultIndex()
         if (index >= 0) setFocus(candidates.actors[index], scroll = true)
         if (focused == null && scope == FocusScope.Hud) {
@@ -89,11 +112,35 @@ class FocusNavigator {
         if (current != null && isEditing(current)) endEditing(current)
         container = null
         focused = null
+        hintContext = null
+        exitsToMap = false
+        waited = 0f
         candidates.clear()
+        candidates.excluded = null
         repeater.reset()
         stickDirection = null
         closeAfterFrames = 0
         isRingVisible = true
+    }
+
+    /**
+     *  The d-pad left the map in [direction] at ([fromX], [fromY]) (stage coordinates): focus the HUD widget that way under
+     *  [root], never walking [excluded] (the map). Returns false, with Focus mode off, if there's none.
+     */
+    fun openFromMap(root: Group, excluded: Actor, context: Any, fromX: Float, fromY: Float, direction: NavAction, repeatDelay: Float): Boolean {
+        close()
+        candidates.excluded = excluded
+        candidates.collect(root)
+        val index = HudRules.entryIndex(fromX, fromY, candidates.rects, direction)
+        if (index < 0) {
+            close()
+            return false
+        }
+        val actor = candidates.actors[index]
+        open(root, FocusScope.Hud, actor, context = context, excluded = excluded, exitsToMap = true)
+        // A held d-pad repeats inside the HUD after the usual delay, not on the very next frame
+        repeater.prime(direction, repeatDelay)
+        return focused != null
     }
 
     /** Leave the unit action bar after the action that just ran, unless it opened a popup (then focus returns here). */
@@ -115,6 +162,12 @@ class FocusNavigator {
     private fun defaultIndex(): Int {
         if (candidates.size == 0) return -1
         if (scope == FocusScope.Hud) return 0
+        val context = hintContext
+        if (context != null) {
+            val hinted = FocusHints.forContext(context).defaultFocus?.invoke(context, candidates)
+            val index = candidates.indexOf(hinted)
+            if (index >= 0) return index
+        }
         return candidates.defaultIndex()
     }
 
@@ -140,17 +193,29 @@ class FocusNavigator {
         val current = focused
         if (current == null || !isValid(current, root)) {
             sinceCollect += delta
-            if (current != null || sinceCollect >= RECOLLECT_SECONDS) refocus(root)
+            val settle = if (scope == FocusScope.Screen && current == null) SCREEN_SETTLE_SECONDS else RECOLLECT_SECONDS
+            if (current != null || sinceCollect >= settle) refocus(root)
             if (focused == null && scope == FocusScope.Hud) {
                 close()
                 return
             }
+            if (focused == null && scope == FocusScope.Screen) {
+                waited += delta
+                if (waited >= SCREEN_WAIT_SECONDS) {
+                    close()
+                    return
+                }
+            }
         }
 
         val scale = StickMath.stickScale(state.axis(PadAxis.RightX), state.axis(PadAxis.RightY))
-        if (scale > 0f && dropdown == null)
-            FocusScrolling.scrollBy(focused, root, state.axis(PadAxis.RightX) * scale * scrollSpeed * delta,
-                state.axis(PadAxis.RightY) * scale * scrollSpeed * delta)
+        if (scale > 0f && dropdown == null) {
+            val dx = state.axis(PadAxis.RightX) * scale * scrollSpeed * delta
+            val dy = state.axis(PadAxis.RightY) * scale * scrollSpeed * delta
+            val reading = readingPane()
+            if (reading != null) FocusScrolling.scrollPaneBy(reading, dx, dy)
+            else FocusScrolling.scrollBy(focused, root, dx, dy)
+        }
 
         stickDirection = StickMath.stickDirection(state.axis(PadAxis.LeftX), state.axis(PadAxis.LeftY), stickDirection)
         val held = dpadDirection(state) ?: stickDirection
@@ -164,12 +229,14 @@ class FocusNavigator {
         candidates.collect(root)
         val hadFocus = focused != null
         focused = null
+        if (!hadFocus) FocusDebug.dumpCandidates("default ${FocusDebug.describe(root)}", candidates)
         val index = if (hadFocus) candidates.nearestIndex(lastCenterX, lastCenterY) else defaultIndex()
         if (index >= 0) setFocus(candidates.actors[index], scroll = true)
     }
 
     private fun isValid(actor: Actor, root: Group): Boolean =
-        actor.stage != null && actor.isDescendantOf(root) && FocusCandidates.isShown(actor) && FocusCandidates.isCandidate(actor)
+        actor.stage != null && actor.isDescendantOf(root) && FocusCandidates.isShown(actor) &&
+            FocusCandidates.isCandidate(actor, allowDisabled = true)
 
     /** A d-pad button went down: step right away, then let [update] repeat it while held. */
     fun press(direction: NavAction, settings: ControllerSettings) {
@@ -206,12 +273,90 @@ class FocusNavigator {
         if (editing != null) endEditing(editing)
         if (adjustSlider(current, direction)) return
         candidates.collect(root)
+        val hinted = hintedNeighbor(current, direction)
+        if (hinted != null) {
+            FocusDebug.move(direction, current, hinted, "hint")
+            setFocus(hinted, scroll = true)
+            selectIfHinted(hinted)
+            return
+        }
         // Inside a list that can still scroll this way, stay in it: its next item (even one scrolled out of view) beats
         // anything outside, e.g. Up in Options -> Display goes to the dropdown above, not the tab bar. Page if it has none.
         val pane = FocusScrolling.scrollablePaneAround(current, root, direction)
-        val best = candidates.best(current, direction, pane)
-        if (best >= 0) setFocus(candidates.actors[best], scroll = true)
-        else FocusScrolling.page(current, root, direction)
+        val stage = root.stage
+        FocusCandidates.stageBounds(current, tempRect)
+        val hudFilter: ((Rectangle) -> Boolean)? = if (exitsToMap && pane == null && stage != null)
+            { rect -> !HudRules.isFarSideways(tempRect, rect, direction, stage.width, stage.height) } else null
+        val best = candidates.best(current, direction, pane, hudFilter)
+        if (exitsToMap && pane == null) {
+            val to = if (best >= 0) candidates.rects[best] else null
+            val decision = if (stage == null) HudRules.Move.ToWidget
+                else HudRules.decide(tempRect, to, direction, stage.width, stage.height)
+            if (decision == HudRules.Move.ToMap) {
+                FocusDebug.move(direction, current, null, "back to the map")
+                close()
+                return
+            }
+            if (decision == HudRules.Move.Stay) {
+                FocusDebug.move(direction, current, if (best >= 0) candidates.actors[best] else null, "stay, not that one")
+                return
+            }
+        }
+        FocusDebug.move(direction, current, if (best >= 0) candidates.actors[best] else null, if (best >= 0) "geometry" else "page")
+        if (best >= 0) {
+            setFocus(candidates.actors[best], scroll = true)
+            selectIfHinted(candidates.actors[best])
+        }
+        // In the world HUD the largest pane would be the map itself
+        else if (pane != null || !exitsToMap) FocusScrolling.page(current, root, direction)
+    }
+
+    /** The [FocusHints] neighbor of [from] in [direction], if the hint names one that is a candidate. */
+    private fun hintedNeighbor(from: Actor, direction: NavAction): Actor? {
+        val context = hintContext
+            ?: return null
+        val hint = FocusHints.forContext(context).neighbor
+            ?: return null
+        val actor = hint(context, candidates, from, direction)
+        if (candidates.indexOf(actor) < 0) return null
+        return actor
+    }
+
+    /** LB / RB: the previous / next tab ([FocusHints.stepTabs]); focus goes to the new page's tab button. */
+    fun stepTabs(forward: Boolean) {
+        val root = container
+            ?: return
+        val context = hintContext
+            ?: return
+        if (dropdown != null) return
+        if (!isRingVisible) {
+            isRingVisible = true
+            return
+        }
+        val tab = FocusHints.stepTabs(context, focused, root, forward)
+            ?: return
+        candidates.collect(root)
+        if (candidates.indexOf(tab) >= 0) setFocus(tab, scroll = true)
+    }
+
+    /**
+     *  Start: press the context's [FocusHint.primary] button ("Pick" on picker screens), if it's showing and enabled.
+     *  Synthesized taps go through [tapAt]. Returns true if there was one to press.
+     */
+    fun pressPrimary(tapAt: (stageX: Float, stageY: Float) -> Unit): Boolean {
+        val root = container
+            ?: return false
+        val context = hintContext
+            ?: return false
+        val actor = FocusHints.forContext(context).primary?.invoke(context)
+            ?: return false
+        if (actor.stage == null || !actor.isDescendantOf(root)) return false
+        if (!FocusCandidates.isShown(actor) || !FocusCandidates.isCandidate(actor)) return false
+        if (!actor.activate(ActivationTypes.Tap)) {
+            actor.localToStageCoordinates(coords.set(actor.width / 2, actor.height / 2))
+            tapAt(coords.x, coords.y)
+        }
+        return true
     }
 
     /** LT / RT: a page up or down in the scroll pane around the focus (or the root's main one). */
@@ -219,7 +364,28 @@ class FocusNavigator {
         val root = container
             ?: return
         if (dropdown != null) return
-        FocusScrolling.page(focused, root, if (down) NavAction.Down else NavAction.Up)
+        val direction = if (down) NavAction.Down else NavAction.Up
+        val reading = readingPane()
+        if (reading != null) FocusScrolling.pagePane(reading, direction)
+        else FocusScrolling.page(focused, root, direction)
+    }
+
+    /** The context's [FocusHint.readingPane], if it has one on the stage. */
+    private fun readingPane(): ScrollPane? {
+        val context = hintContext
+            ?: return null
+        val pane = FocusHints.forContext(context).readingPane?.invoke(context)
+            ?: return null
+        return if (pane.stage != null) pane else null
+    }
+
+    /** After a d-pad move onto [actor]: activate it too if the context's [FocusHint.selectOnFocus] says so. */
+    private fun selectIfHinted(actor: Actor) {
+        val context = hintContext
+            ?: return
+        val select = FocusHints.forContext(context).selectOnFocus
+            ?: return
+        if (select(context, actor)) actor.activate(ActivationTypes.Tap)
     }
 
     private fun setFocus(actor: Actor, scroll: Boolean) {
@@ -446,6 +612,10 @@ class FocusNavigator {
     companion object {
         /** How often a popup still waiting for focusable content is walked again. */
         const val RECOLLECT_SECONDS = 0.25f
+        /** A new screen picks its default focus after this long, once it has scrolled to its starting point. */
+        const val SCREEN_SETTLE_SECONDS = 0.15f
+        /** A screen with no candidates for this long falls back to Pointer mode. */
+        const val SCREEN_WAIT_SECONDS = 1f
 
         /** The unit action bar's paging buttons ("Show more" / "Back"), recognized by their key bindings. */
         private fun isPagingButton(actor: Actor): Boolean {

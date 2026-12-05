@@ -19,7 +19,7 @@ object ControllerLayout {
         PadButton.L3 to NavAction.TogglePointer,
     )
 
-    /** Map mode: the world screen with no popup open. The d-pad does nothing yet (Phase 4 moves it into the HUD). */
+    /** Map mode: the world screen with no popup open. The d-pad moves focus into the HUD in that direction. */
     val map: Map<PadButton, NavAction> = mapOf(
         PadButton.A to NavAction.Confirm,
         PadButton.X to NavAction.MoveHere,
@@ -33,6 +33,10 @@ object ControllerLayout {
         PadButton.RT to NavAction.ZoomIn,
         PadButton.R3 to NavAction.Recenter,
         PadButton.L3 to NavAction.TogglePointer,
+        PadButton.DpadUp to NavAction.Up,
+        PadButton.DpadDown to NavAction.Down,
+        PadButton.DpadLeft to NavAction.Left,
+        PadButton.DpadRight to NavAction.Right,
     )
 
     /**
@@ -65,6 +69,16 @@ object ControllerLayout {
         PadButton.DpadRight to NavAction.Right,
         PadButton.LT to NavAction.PageUp,
         PadButton.RT to NavAction.PageDown,
+        PadButton.LB to NavAction.PrevTab,
+        PadButton.RB to NavAction.NextTab,
         PadButton.L3 to NavAction.TogglePointer,
+    )
+
+    /**
+     *  Focus mode on a screen other than the world map (tech tree, policies...): as in a popup, plus Start for the
+     *  screen's main button ([FocusHint.primary], e.g. "Pick"). B is Back, which closes the screen.
+     */
+    val screenFocus: Map<PadButton, NavAction> = popupFocus + mapOf(
+        PadButton.Start to NavAction.Primary,
     )
 }

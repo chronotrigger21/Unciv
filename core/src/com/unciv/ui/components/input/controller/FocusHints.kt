@@ -1,0 +1,320 @@
+package com.unciv.ui.components.input.controller
+
+import com.badlogic.gdx.math.Rectangle
+import com.badlogic.gdx.scenes.scene2d.Actor
+import com.badlogic.gdx.scenes.scene2d.Group
+import com.badlogic.gdx.scenes.scene2d.ui.Button
+import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane
+import com.unciv.ui.components.widgets.TabbedPager
+import com.unciv.ui.screens.cityscreen.CityScreen
+import com.unciv.ui.screens.civilopediascreen.CivilopediaScreen
+import com.unciv.ui.screens.mapeditorscreen.MapEditorScreen
+import com.unciv.ui.screens.pickerscreens.PickerScreen
+import com.unciv.ui.screens.pickerscreens.PolicyPickerScreen
+import com.unciv.ui.screens.pickerscreens.PromotionButton
+import com.unciv.ui.screens.pickerscreens.PromotionPickerScreen
+import com.unciv.ui.screens.pickerscreens.ReligiousBeliefsPickerScreen
+import com.unciv.ui.screens.pickerscreens.TechButton
+import com.unciv.ui.screens.pickerscreens.TechPickerScreen
+
+/**
+ *  What geometry alone can't know about a screen or popup. See docs/controller/DESIGN.md, "Focus navigator".
+ *  Every field is optional; a null (or false) field falls back to the next hint up the class hierarchy, then to the
+ *  standard behavior.
+ *
+ *  @property pointerOnly The controller never focuses this screen: it stays in Pointer mode (e.g. the map editor).
+ *  @property defaultFocus The actor to focus when the context opens with no remembered focus (null: the standard default).
+ *  @property primary The button Start presses ("Pick" on picker screens); ignored while it's disabled or hidden.
+ *  @property neighbor An explicit neighbor of `from` in a direction, for layouts where geometry guesses wrong (null:
+ *    geometry decides; returning `from` itself means "stay").
+ *  @property tabs LB / RB ([forward] false / true) for this context, if it isn't a [TabbedPager] (e.g. previous / next
+ *    city). Returns the actor to focus next, or null to keep the focus (or let it be re-found if it's gone).
+ *  @property readingPane The scroll pane the right stick and LT / RT scroll, wherever the focus is (the Civilopedia's
+ *    article), instead of the pane around the focus.
+ *  @property selectOnFocus Whether a d-pad move onto [actor] also activates it, so the selection follows the focus (the
+ *    Civilopedia's entry list, as its keyboard Up / Down do).
+ */
+class FocusHint(
+    val pointerOnly: Boolean? = null,
+    val defaultFocus: ((context: Any, candidates: FocusCandidates) -> Actor?)? = null,
+    val primary: ((context: Any) -> Actor?)? = null,
+    val neighbor: ((context: Any, candidates: FocusCandidates, from: Actor, direction: NavAction) -> Actor?)? = null,
+    val tabs: ((context: Any, forward: Boolean) -> Actor?)? = null,
+    val readingPane: ((context: Any) -> ScrollPane?)? = null,
+    val selectOnFocus: ((context: Any, actor: Actor) -> Boolean)? = null,
+)
+
+/**
+ *  Hints keyed by class. [resolve] merges them field by field along the class hierarchy, most specific first, so a
+ *  [PickerScreen] hint applies to every picker screen and a [TechPickerScreen] hint can override parts of it.
+ *  Pure logic, unit-tested.
+ */
+class FocusHintTable(entries: List<Pair<Class<*>, FocusHint>>) {
+    private val byClass = HashMap<Class<*>, FocusHint>()
+    private val cache = HashMap<Class<*>, FocusHint>()
+
+    init {
+        for ((type, hint) in entries) byClass[type] = hint
+    }
+
+    fun resolve(type: Class<*>): FocusHint {
+        val cached = cache[type]
+        if (cached != null) return cached
+        var pointerOnly: Boolean? = null
+        var defaultFocus: ((Any, FocusCandidates) -> Actor?)? = null
+        var primary: ((Any) -> Actor?)? = null
+        var neighbor: ((Any, FocusCandidates, Actor, NavAction) -> Actor?)? = null
+        var tabs: ((Any, Boolean) -> Actor?)? = null
+        var readingPane: ((Any) -> ScrollPane?)? = null
+        var selectOnFocus: ((Any, Actor) -> Boolean)? = null
+        var current: Class<*>? = type
+        while (current != null) {
+            val hint = byClass[current]
+            if (hint != null) {
+                if (pointerOnly == null) pointerOnly = hint.pointerOnly
+                if (defaultFocus == null) defaultFocus = hint.defaultFocus
+                if (primary == null) primary = hint.primary
+                if (neighbor == null) neighbor = hint.neighbor
+                if (tabs == null) tabs = hint.tabs
+                if (readingPane == null) readingPane = hint.readingPane
+                if (selectOnFocus == null) selectOnFocus = hint.selectOnFocus
+            }
+            current = current.superclass
+        }
+        val merged = FocusHint(pointerOnly, defaultFocus, primary, neighbor, tabs, readingPane, selectOnFocus)
+        cache[type] = merged
+        return merged
+    }
+}
+
+/**
+ *  The hints for Unciv's screens and popups. Add a hint only when a screen actually needs one; record why next to it.
+ */
+object FocusHints {
+    private val table = FocusHintTable(listOf(
+        // Painting terrain is a pointer job, and its tabs are full of tiny brushes
+        MapEditorScreen::class.java to FocusHint(pointerOnly = true),
+
+        // Start presses the "Pick" button (rightSideButton) on every picker screen. Left / Right on the bottom bar (Close,
+        // description, Pick) stay on it: with Pick disabled, Right from the description went up into the tech tree.
+        PickerScreen::class.java to FocusHint(
+            primary = { (it as PickerScreen).rightSideButton },
+            neighbor = { context, candidates, from, direction -> alongBottomBar(context as PickerScreen, candidates, from, direction) },
+        ),
+
+        // The tree opens centered on the current (or first researchable) tech: focus the tech button at the center of
+        // the view. The standard default would be the Close button, the only Scene2D Button on the screen.
+        TechPickerScreen::class.java to FocusHint(
+            defaultFocus = { context, candidates ->
+                nearestToViewCenter((context as TechPickerScreen).scrollPane, candidates)
+            },
+            // The tree is a sparse grid: geometry let Down drift sideways through the columns and Right skip columns
+            neighbor = { context, candidates, from, direction ->
+                val screen = context as TechPickerScreen
+                if (from is TechButton) gridNeighbor(candidates, from, direction, TechButton::class.java, screen.bottomTable)
+                else alongBottomBar(screen, candidates, from, direction)
+            },
+        ),
+
+        // The policy branches fill the scroll pane: start at the first one's header (top left), not on Close
+        PolicyPickerScreen::class.java to FocusHint(
+            defaultFocus = { context, candidates -> nearestToTopLeft((context as PolicyPickerScreen).scrollPane, candidates) },
+        ),
+
+        // Promotions: start on the first one the unit can take, not on "Choose name" (the first Scene2D Button). The
+        // tree is a grid like the tech tree's, and geometry drifted between columns the same way.
+        PromotionPickerScreen::class.java to FocusHint(
+            defaultFocus = { _, candidates -> firstPickablePromotion(candidates) },
+            neighbor = { context, candidates, from, direction ->
+                val screen = context as PromotionPickerScreen
+                if (from is PromotionButton) gridNeighbor(candidates, from, direction, PromotionButton::class.java, screen.bottomTable)
+                else alongBottomBar(screen, candidates, from, direction)
+            },
+        ),
+
+        // Founding / enhancing a religion: the chosen beliefs (left) and the beliefs to choose from (right) are two
+        // scroll panes side by side. After picking a belief on the right, Left goes to the next empty slot ("Choose a
+        // ... belief!"), not by geometry: the slot just filled is disabled while selected, and geometry fell through
+        // to another slot or the bottom bar.
+        ReligiousBeliefsPickerScreen::class.java to FocusHint(
+            neighbor = { context, candidates, from, direction ->
+                alongBottomBar(context as PickerScreen, candidates, from, direction)
+                    ?: toEmptyBeliefSlot(candidates, from, direction)
+            },
+        ),
+
+        // The City screen opens on the construction queue (top left), where the player usually starts, rather than on
+        // Stats, the first Scene2D Button. LB / RB go to the previous / next city, like the arrows beside its name.
+        CityScreen::class.java to FocusHint(
+            defaultFocus = { context, candidates -> nearestToTopLeft((context as CityScreen).stage.root, candidates) },
+            tabs = { context, forward ->
+                (context as CityScreen).page(if (forward) 1 else -1)
+                null
+            },
+        ),
+
+        // The Civilopedia: start on the selected entry, not the first category button. LB / RB step the categories (as
+        // the keyboard's Left / Right do), the entry list's selection follows the focus (as Up / Down do), and the right
+        // stick and LT / RT scroll the article wherever the focus is.
+        CivilopediaScreen::class.java to FocusHint(
+            defaultFocus = { context, _ -> CivilopediaFocus.selectedEntry(context as CivilopediaScreen) },
+            tabs = { context, forward -> CivilopediaFocus.stepCategory(context as CivilopediaScreen, forward) },
+            readingPane = { context -> CivilopediaFocus.articlePane(context as CivilopediaScreen) },
+            selectOnFocus = { context, actor -> CivilopediaFocus.isEntry(context as CivilopediaScreen, actor) },
+            neighbor = { context, candidates, from, direction ->
+                CivilopediaFocus.neighbor(context as CivilopediaScreen, candidates, from, direction)
+            },
+        ),
+    ))
+
+    fun forContext(context: Any): FocusHint = table.resolve(context.javaClass)
+
+    fun isPointerOnly(context: Any): Boolean = forContext(context).pointerOnly == true
+
+    private val rect = Rectangle()
+
+    /** The candidate inside [pane] whose center is nearest to the center of its visible area. */
+    fun nearestToViewCenter(pane: ScrollPane, candidates: FocusCandidates): Actor? {
+        FocusCandidates.stageBounds(pane, rect)
+        val centerX = rect.x + rect.width / 2
+        val centerY = rect.y + rect.height / 2
+        val xs = ArrayList<Float>(candidates.size)
+        val ys = ArrayList<Float>(candidates.size)
+        for (index in candidates.actors.indices) {
+            val inside = candidates.clips[index] == null && candidates.actors[index].isDescendantOf(pane)
+            val bounds = candidates.rects[index]
+            xs.add(if (inside) bounds.x + bounds.width / 2 else Float.MAX_VALUE / 4)
+            ys.add(if (inside) bounds.y + bounds.height / 2 else Float.MAX_VALUE / 4)
+        }
+        val index = FocusMath.nearestIndex(xs, ys, centerX, centerY)
+        if (index < 0 || xs[index] == Float.MAX_VALUE / 4) return null
+        return candidates.actors[index]
+    }
+
+    /** The visible candidate inside [within] whose top-left corner is nearest to [within]'s own. */
+    fun nearestToTopLeft(within: Group, candidates: FocusCandidates): Actor? {
+        FocusCandidates.stageBounds(within, rect)
+        val xs = ArrayList<Float>(candidates.size)
+        val ys = ArrayList<Float>(candidates.size)
+        for (index in candidates.actors.indices) {
+            val bounds = candidates.rects[index]
+            val inside = candidates.clips[index] == null && candidates.actors[index].isDescendantOf(within)
+            xs.add(if (inside) bounds.x else Float.MAX_VALUE / 4)
+            ys.add(if (inside) bounds.y + bounds.height else Float.MAX_VALUE / 4)
+        }
+        val index = FocusMath.nearestIndex(xs, ys, rect.x, rect.y + rect.height)
+        if (index < 0 || xs[index] == Float.MAX_VALUE / 4) return null
+        return candidates.actors[index]
+    }
+
+    /** The first visible promotion the unit can take, else the first visible promotion. */
+    private fun firstPickablePromotion(candidates: FocusCandidates): Actor? {
+        var first: Actor? = null
+        for (index in candidates.actors.indices) {
+            val actor = candidates.actors[index]
+            if (actor !is PromotionButton || candidates.clips[index] != null) continue
+            if (actor.isPickable) return actor
+            if (first == null) first = actor
+        }
+        return first
+    }
+
+    /**
+     *  Left from a pane that has another scroll pane beside it on the left (the religion picker's belief list): the
+     *  topmost empty belief slot there (a button holding only its "Choose a ... belief!" label), else the best
+     *  candidate in that pane by geometry; null (plain geometry) anywhere else.
+     */
+    private fun toEmptyBeliefSlot(candidates: FocusCandidates, from: Actor, direction: NavAction): Actor? {
+        if (direction != NavAction.Left) return null
+        val pane = FocusCandidates.scrollPanesAround(from).firstOrNull()
+            ?: return null
+        val leftPane = paneBeside(pane)
+            ?: return null
+        var best: Actor? = null
+        var bestTop = -Float.MAX_VALUE
+        for (index in candidates.actors.indices) {
+            val actor = candidates.actors[index]
+            if (actor !is Button || actor.children.size != 1 || !actor.isDescendantOf(leftPane)) continue
+            val top = candidates.rects[index].y + candidates.rects[index].height
+            if (top <= bestTop) continue
+            best = actor
+            bestTop = top
+        }
+        if (best != null) return best
+        val index = candidates.best(from, direction, leftPane)
+        return if (index >= 0) candidates.actors[index] else null
+    }
+
+    /** The [ScrollPane] sharing [pane]'s parent and lying left of it, if any. */
+    private fun paneBeside(pane: ScrollPane): ScrollPane? {
+        val parent = pane.parent
+            ?: return null
+        for (sibling in parent.children)
+            if (sibling is ScrollPane && sibling !== pane && sibling.x < pane.x) return sibling
+        return null
+    }
+
+    /** On a picker screen's bottom bar, Left / Right move along it (or stay at its ends); null elsewhere. */
+    fun alongBottomBar(screen: PickerScreen, candidates: FocusCandidates, from: Actor, direction: NavAction): Actor? {
+        if (direction != NavAction.Left && direction != NavAction.Right) return null
+        if (!from.isDescendantOf(screen.bottomTable)) return null
+        val best = candidates.best(from, direction, screen.bottomTable)
+        return if (best >= 0) candidates.actors[best] else from
+    }
+
+    /**
+     *  [from]'s neighbor in a grid of [cellType] candidates ([GridNavigation]). Past the last cell of a column, Down goes
+     *  to the best candidate in [below] (a picker screen's bottom bar); anywhere else past the grid's edge, focus stays.
+     */
+    fun gridNeighbor(candidates: FocusCandidates, from: Actor, direction: NavAction, cellType: Class<*>, below: Group?): Actor {
+        val cells = ArrayList<Rectangle>()
+        val actors = ArrayList<Actor>()
+        for (index in candidates.actors.indices) {
+            val actor = candidates.actors[index]
+            if (actor === from || !cellType.isInstance(actor)) continue
+            cells.add(candidates.rects[index])
+            actors.add(actor)
+        }
+        val index = GridNavigation.neighbor(FocusCandidates.stageBounds(from, rect), cells, direction)
+        if (index >= 0) return actors[index]
+        if (direction != NavAction.Down || below == null) return from
+        val best = candidates.best(from, direction, below)
+        return if (best >= 0) candidates.actors[best] else from
+    }
+
+    /**
+     *  LB / RB: the context's own [FocusHint.tabs] handler if it has one, else the previous / next enabled page of the
+     *  [TabbedPager] around the focus (or the first one under [root]). Returns the actor to focus next: the new page's
+     *  tab button, so the ring shows which page is active and Down goes into it (or whatever the [FocusHint.tabs] handler
+     *  returns); null if there's none to move to (focus stays, or is re-found if it's gone).
+     */
+    fun stepTabs(context: Any, focused: Actor?, root: Group, forward: Boolean): Actor? {
+        val handler = forContext(context).tabs
+        if (handler != null) return handler(context, forward)
+        val pager = pagerAround(focused) ?: firstPager(root)
+            ?: return null
+        for (index in FocusMath.tabOrder(pager.activePage, pager.pageCount(), forward))
+            if (pager.selectPage(index)) return pager.getPageButton(index) // false for disabled pages
+        return null
+    }
+
+    private fun pagerAround(actor: Actor?): TabbedPager? {
+        var current = actor
+        while (current != null) {
+            if (current is TabbedPager) return current
+            current = current.parent
+        }
+        return null
+    }
+
+    private fun firstPager(group: Group): TabbedPager? {
+        for (child in group.children) {
+            if (!child.isVisible) continue
+            if (child is TabbedPager) return child
+            if (child !is Group) continue
+            val found = firstPager(child)
+            if (found != null) return found
+        }
+        return null
+    }
+}

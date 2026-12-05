@@ -61,4 +61,19 @@ class FocusMathTest {
         assertEquals(0, FocusMath.listStep(-1, 5, NavAction.Down))
         assertEquals(-1, FocusMath.listStep(0, 0, NavAction.Down))
     }
+
+    @Test
+    fun tabOrderStepsWithoutWrapping() {
+        assertEquals(listOf(3, 4), FocusMath.tabOrder(2, 5, forward = true))
+        assertEquals(listOf(1, 0), FocusMath.tabOrder(2, 5, forward = false))
+        assertEquals(emptyList<Int>(), FocusMath.tabOrder(4, 5, forward = true))
+        assertEquals(emptyList<Int>(), FocusMath.tabOrder(0, 5, forward = false))
+    }
+
+    @Test
+    fun tabOrderWithNoActivePage() {
+        assertEquals(listOf(0, 1, 2), FocusMath.tabOrder(-1, 3, forward = true))
+        assertEquals(listOf(2, 1, 0), FocusMath.tabOrder(-1, 3, forward = false))
+        assertEquals(emptyList<Int>(), FocusMath.tabOrder(-1, 0, forward = true))
+    }
 }
