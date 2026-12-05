@@ -181,4 +181,46 @@ class SpatialScoringTest {
         assertTrue(SpatialScoring.isReachable(null, emptyList()))
         assertTrue(SpatialScoring.isReachable(listPane, listOf(otherPane, listPane)))
     }
+
+    @Test
+    fun leftAlignedRowsOfDifferentWidthsAreNotLeftOrRightOfEachOther() {
+        // The world screen's tile info panel on the Odin: Right from "City center" went up to the wider "Worker" row
+        val worker = Rectangle(909f, 174f, 115f, 18f)
+        val grassland = Rectangle(909f, 156f, 98f, 18f)
+        val cityCenter = Rectangle(909f, 120f, 102f, 18f)
+        val rows = listOf(worker, grassland)
+        assertEquals(-1, SpatialScoring.best(cityCenter, rows, NavAction.Right))
+        assertEquals(-1, SpatialScoring.best(worker, listOf(grassland, cityCenter), NavAction.Left))
+        assertEquals(1, SpatialScoring.best(cityCenter, rows, NavAction.Up))
+    }
+
+    @Test
+    fun edgesAFractionApartCountAsLevel() {
+        // The Odin's top bar: Down from Overview picked a resource readout whose bottom was 0.4 below Overview's,
+        // as "entirely closer" than the Next Turn button right below
+        val overview = Rectangle(958f, 539f, 98f, 50f)
+        val resource = Rectangle(586f, 538.6f, 38f, 22f)
+        val nextTurn = Rectangle(834f, 446f, 222f, 73f)
+        assertEquals(1, SpatialScoring.best(overview, listOf(resource, nextTurn), NavAction.Down))
+    }
+
+    @Test
+    fun aStaggeredNeighborInTheSameRowNeverBeatsTheWidgetBelow() {
+        // The Odin's top bar: Down from "Babylon" went to the turn label (a little lower, to the right) instead of the
+        // tech button right below. The label overlaps Babylon vertically, so it isn't "entirely closer".
+        val babylon = Rectangle(95f, 550f, 86f, 24f)
+        val turnLabel = Rectangle(441f, 541f, 121f, 18f)
+        val techButton = Rectangle(10f, 430f, 219f, 84f)
+        assertEquals(1, SpatialScoring.best(babylon, listOf(turnLabel, techButton), NavAction.Down))
+    }
+
+    @Test
+    fun aNearerWidgetAcrossTheScreenNeverBeatsTheWidgetBelow() {
+        // The Odin's City screen: Down from the queue (top left) went to Citizen Management (top right, 12 below the
+        // queue but 430 to the side) instead of the construction list's first header right below
+        val queue = Rectangle(9f, 440f, 224f, 64f)
+        val citizens = Rectangle(661f, 390f, 391f, 38f)
+        val units = Rectangle(7f, 320f, 321f, 44f)
+        assertEquals(1, SpatialScoring.best(queue, listOf(citizens, units), NavAction.Down))
+    }
 }

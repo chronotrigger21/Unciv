@@ -6,6 +6,8 @@ import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.Group
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane
 import com.unciv.ui.components.tilegroups.TileGroupMap
+import com.unciv.ui.screens.cityscreen.CityMapHolder
+import com.unciv.ui.screens.worldscreen.worldmap.WorldMapHolder
 
 /**
  *  Scroll panes in Focus mode: keep the focused widget in view, page when the d-pad finds nothing further, and scroll
@@ -56,6 +58,11 @@ object FocusScrolling {
     fun page(from: Actor?, root: Group, direction: NavAction): Boolean {
         val pane = paneFor(from, root, direction)
             ?: return false
+        return pagePane(pane, direction)
+    }
+
+    /** Pages [pane] itself one page in [direction]; false if it can't go further. */
+    fun pagePane(pane: ScrollPane, direction: NavAction): Boolean {
         val vertical = direction == NavAction.Up || direction == NavAction.Down
         val forward = direction == NavAction.Down || direction == NavAction.Right
         if (vertical) {
@@ -74,18 +81,19 @@ object FocusScrolling {
     fun scrollBy(from: Actor?, root: Group, dx: Float, dy: Float) {
         if (dy != 0f) {
             val pane = paneFor(from, root, if (dy > 0f) NavAction.Down else NavAction.Up)
-            if (pane != null) {
-                pane.scrollY = pane.scrollY + dy
-                pane.updateVisualScroll()
-            }
+            if (pane != null) scrollPaneBy(pane, 0f, dy)
         }
         if (dx != 0f) {
             val pane = paneFor(from, root, if (dx > 0f) NavAction.Right else NavAction.Left)
-            if (pane != null) {
-                pane.scrollX = pane.scrollX + dx
-                pane.updateVisualScroll()
-            }
+            if (pane != null) scrollPaneBy(pane, dx, 0f)
         }
+    }
+
+    /** Scrolls [pane] itself by [dx], [dy] stage units (y positive = down). */
+    fun scrollPaneBy(pane: ScrollPane, dx: Float, dy: Float) {
+        pane.scrollX = pane.scrollX + dx
+        pane.scrollY = pane.scrollY + dy
+        pane.updateVisualScroll()
     }
 
     /** The innermost scroll pane around [from], below [root], that can still scroll in [direction], or null. */
@@ -112,7 +120,10 @@ object FocusScrolling {
         var best: ScrollPane? = null
         var bestArea = 0f
         for (child in group.children) {
-            if (!child.isVisible || child is TileGroupMap<*>) continue
+            // The world map pans through Map mode, never by paging it as a list (the HUD's right stick, LT/RT). Nor does
+            // the City screen's map: the d-pad at a panel's edge slid it sideways, and the right stick should scroll the
+            // construction list.
+            if (!child.isVisible || child is TileGroupMap<*> || child is WorldMapHolder || child is CityMapHolder) continue
             if (child is ScrollPane && canScroll(child, direction)) {
                 FocusCandidates.stageBounds(child, rect)
                 val area = rect.width * rect.height
