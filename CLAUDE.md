@@ -27,6 +27,11 @@ Main target device: AYN Odin 2 Mini (Android handheld with built-in gamepad cont
 - `master` mirrors upstream (remote `upstream` = yairm210/Unciv); never commit to it.
 - `controller/main` is the fork's long-lived branch (started at tag 5.0.5); one branch per phase off it.
 - Merge upstream only at release tags: `git fetch upstream --tags && git merge <tag>`.
+- Commit workflow (Ben, Dec 5, 2026): Ben's playtest is NOT a gate. Commit each piece of work once it passes the
+  unit tests, the compile check and Claude's own Odin checks, and push the phase branch. At the end of each session,
+  merge the phase branch into `controller/main` with `--no-ff` (so a phase can be backed out with
+  `git revert -m 1 <merge>`) and push it. Bugs from Ben's later playtests become follow-up fixes. The playtest
+  checklist in Monoco is a list of things to try, not an approval step.
 
 ## Commands (this machine: masamune, headless, no display, no controller)
 Use the `ugradle` wrapper instead of `./gradlew`: it sets JAVA_HOME/ANDROID_HOME, runs Gradle without a
@@ -57,4 +62,4 @@ libfontconfig so the font-dependent tests pass headless.
   what to try with a controller on desktop.
 
 ## Current phase
-Phase 4 - HUD and main screens (Phase 3 focus core and popups playtested by Ben and merged into controller/main, Dec 5, 2026)   <- update this line every session
+Phase 4 - HUD and main screens, branch controller/phase-4 (sessions 1-3 committed and merged into controller/main on Dec 5, 2026; continue on controller/phase-4). Session 1 (Dec 5, 2026): groundwork (Screen focus, FocusHints, HUD from the map) + Tech tree. Session 2 (Dec 5): Policies, City screen, Promotions. Session 3 (Dec 5): great person + religion pickers, Civilopedia. Next: Diplomacy, Empire Overview hints, then Save/Load, Options, New Game, Main Menu   <- update this line every session
