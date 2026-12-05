@@ -15,6 +15,7 @@ import com.badlogic.gdx.scenes.scene2d.actions.Actions
 import com.badlogic.gdx.scenes.scene2d.ui.Table
 import com.badlogic.gdx.utils.Align
 import com.badlogic.gdx.math.Interpolation
+import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.scenes.scene2d.*
 import com.unciv.UncivGame
 import com.unciv.logic.map.*
@@ -33,6 +34,7 @@ import com.unciv.ui.components.extensions.center
 import com.unciv.ui.components.extensions.isShiftKeyPressed
 import com.unciv.ui.components.extensions.surroundWithCircle
 import com.unciv.ui.components.input.*
+import com.unciv.ui.components.input.controller.MapCursorMath
 import com.unciv.ui.components.tilegroups.TileGroup
 import com.unciv.ui.components.tilegroups.TileGroupMap
 import com.unciv.ui.components.tilegroups.TileSetStrings
@@ -574,6 +576,10 @@ class WorldMapHolder(
 
     /** Adds [actor] as a direct child of the TileGroupMap, rendered above all layer groups. */
     fun addActorToTileGroupMap(actor: Actor) = tileGroupMap.addActor(actor)
+
+    /** Controller fork: the tile group whose hex contains the stage point (the nearest tile center), or null off the map. */
+    internal fun tileGroupAt(stageX: Float, stageY: Float): WorldTileGroup? =
+        MapCursorMath.nearestTileGroup(tileGroups.values, tileGroupMap.stageToLocalCoordinates(Vector2(stageX, stageY)))
 
     fun addOverlayOnTileGroup(group: TileGroup, actor: Actor) {
 
