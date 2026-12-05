@@ -172,7 +172,7 @@ Paths are relative to the repo root and were checked at commit 26e3243.
 | Screen base | `core/src/com/unciv/ui/screens/basescreen/BaseScreen.kt` | `stage`, `globalShortcuts`, `render()` | None expected |
 | Input disabling | `core/src/com/unciv/ui/components/InputDisabling.kt` | Nulls `Gdx.input.inputProcessor` during loads to avoid Android ANRs | None; controller events must go through `Gdx.input.inputProcessor` so they are dropped while it is null |
 | Key bindings | `core/src/com/unciv/ui/components/input/KeyboardBinding.kt`, `KeyboardBindings.kt` | \~160 actions; `KeyboardBindings[binding]` gives the user's current key | None |
-| Shortcut dispatch | `core/src/com/unciv/ui/components/input/KeyShortcutListener.kt` | Walks the stage and fires every action bound to a key; installed on every `BaseScreen` stage by `Stage.installShortcutDispatcher` | Add `internal fun dispatch(binding)` that calls the private `activate(KeyboardBindings[binding], vetoer)` with the listener's own vetoer, so a controller button can fire any binding (including Ctrl-combos) without faking modifier keys. The controller finds the listener with `stage.listeners.filterIsInstance<KeyShortcutListener>()`, so no other hook is needed. Note `KeyShortcutDispatcher.Resolver` matches on the binding's *current key*, so `dispatch` behaves exactly like pressing that key, including user rebinding (an unbound action can't be fired this way) |
+| Shortcut dispatch | `core/src/com/unciv/ui/components/input/KeyShortcutListener.kt` | Walks the stage and fires every action bound to a key; installed on every `BaseScreen` stage by `Stage.installShortcutDispatcher` | Add `internal fun dispatch(binding)` that calls the private `activate(KeyboardBindings[binding], vetoer)` with the listener's own vetoer, so a controller button can fire any binding (including Ctrl-combos) without faking modifier keys. The controller finds the listener with `stage.root.listeners`, so no other hook is needed. Note `KeyShortcutDispatcher.Resolver` matches on the binding's *current key*, so `dispatch` behaves exactly like pressing that key, including user rebinding (an unbound action can't be fired this way) |
 | Activation | `core/src/com/unciv/ui/components/input/ActivationExtensions.kt`, `ActorAttachments.kt`, `ActivationTypes.kt` | `internal fun Actor.activate(type)`; `ActorAttachments.getOrNull(actor)?.activationActions` tells whether an actor is clickable | None; these are the focus navigator's main tools |
 | Gesture listener | `core/src/com/unciv/ui/components/input/ActivationListener.kt` (`UncivActorGestureListener`) | Tap, long-press and right-click detection | None; synthesized touches flow through it |
 | Popups | `core/src/com/unciv/ui/popups/Popup.kt` | `BaseScreen.activePopup`, `BaseScreen.popups`, `close()` shows the next queued popup | None |
@@ -274,6 +274,18 @@ The mode controller derives its state from the game every frame instead of keepi
 - Pointer movement also sends `mouseMoved`, so hover effects and desktop tooltips behave normally.
 - Right stick sends throttled `scrolled(0, amount)` events: zoom on the map, scroll in lists.
 - Drawn by `ControllerOverlay` in stage coordinates. Start with an existing circle image from `ImageGetter`; a proper arrow PNG can be added under `android/Images` later (images are packed into the atlas at build time).
+
+**As built in Phase 1 (Dec 4, 2026):**
+
+- Speed scales with the screen's **short side**, not density: full deflection crosses it in about a second at speed 1 (`ControllerSettings.pointerSpeed`). libGDX's desktop density is ppi/160 (about 0.6 on a typical monitor), which would have made the pointer far slower on desktop than on the Odin. Measured on the Odin: about 1,200 px/s at full deflection.
+- Synthesized buttons use **pointer 0** (libGDX's `GestureDetector` only tracks pointers 0 and 1, and 1 is the pinch finger). Only one of A/X can be held at a time.
+- The pointer starts **hidden**, in the screen's center. Any stick movement shows it; while it's hidden, the first A or X press only shows it, so nothing is clicked where the player can't see. Real touch or mouse input (`UncivStage.touchDown` / `mouseMoved`, unless `isSynthesizing`) hides it and forgets a held button without releasing it, since the real touch has taken over pointer 0. L3 toggles it.
+- The right stick sends whole wheel notches (8 per second at full deflection, the first one immediately), on its dominant axis only, because `ZoomableScrollPane` zooms one step per `scrolled` call whatever the amount and treats any positive amount on either axis as "zoom out".
+- **Scroll focus.** `Stage.scrolled` goes to the stage's scroll focus (or the root), never to the actor under the mouse. Unciv's `AutoScrollPane` grabs focus on mouse *enter*, but libGDX only fires enter/exit for the mouse on desktop, so on Android the pointer's scrolling did nothing in lists. `PointerScrollFocus` therefore moves the focus, for the duration of each notch, to the nearest `ScrollPane` under the pointer that can scroll in that direction, then restores it. The event itself still goes through `Gdx.input.inputProcessor`.
+- **B** sends a Back key down/up through the input processor; every popup and screen already handles Back (`KeyShortcutListener` treats ESC and Back alike). On the world map that is `DeselectOrQuit`.
+- **Start, View, LB/RB, LT/RT** fire `NextTurn`, `Menu`, `PrevIdleButton` / `NextIdleButton`, `ZoomOut` / `ZoomIn` through `KeyShortcutListener.dispatch`, **only on the world screen with no popup open and input enabled**: dispatch fires whatever the binding's key is bound to on the current screen, and `NextTurn`'s default key N means "Start new game" on the main menu. Start does whatever the Next Turn button currently shows (Next unit, Pick a tech, Pick construction...), so rule 6 holds.
+- Quirk: `WorldScreen` registers zoom on the hard-coded keys NUMPAD_ADD/SUBTRACT rather than through the `ZoomIn`/`ZoomOut` bindings, so LT/RT stop working if the player rebinds those two. Fine for now; Phase 2's map cursor can zoom through `mapHolder` directly if it matters.
+- The d-pad, Y and R3 do nothing in Phase 1.
 
 ### 5. Map cursor (Map mode)
 
@@ -393,6 +405,7 @@ The Odin runs Android 13, which has **Wireless debugging**, so masamune can inst
 1. One-time, on the Odin: Settings → Developer options → turn on **Wireless debugging**, tap it, then **Pair device with pairing code**. Note the IP:port and six-digit code shown.
 2. On masamune: `adb pair <ip>:<pair-port> <code>`, then `adb connect <ip>:<port>` (the port on the main Wireless debugging screen, which differs from the pairing port). After a reboot of the Odin only the `adb connect` step is needed; the port changes each time Wireless debugging is toggled.
 3. Claude Code then runs `ugradle android:assembleCouch`, `adb install -r android/build/outputs/apk/couch/Unciv-couch.apk` and reads `adb logcat` while you play.
+4. Claude Code can also **play the Odin itself**: adb's shell user is in the `input` group, so it can write events straight into the built-in controller's evdev node (`/dev/input/event7`) with `sendevent`, and gdx-controllers sees them as real pad input. `~/.local/bin/unciv-odin-pad` wraps this (`press A`, `stick R 0 1 0.5`, `move -260 0` for the virtual pointer); with `adb exec-out screencap` and the debug overlay's coordinates, most checks no longer need Ben. What it can't judge is feel: speeds, sizes and timing on the real sticks.
 
 If the Odin's controller settings offer a style choice, pick Xbox, and turn off any on-screen key-mapping overlay for Unciv.
 
@@ -523,8 +536,10 @@ If the fork turns out well:
 - gdx-controllers is at **2.2.4** (June 2025), not 2.2.2; compatibility with libGDX 1.14.2 and minSdk 21 checked from the published POM/AAR.
 - Android double input: the cause is the library's `ignoreNoGamepadButtons` default, so the primary mitigation is setting it to `false` in the Android starter; the `UncivStage.keyDown` filter becomes the fallback.
 - Backend facts recorded: desktop triggers are axes 4/5, Android hat d-pads and triggers already arrive as buttons, Android View/Select usually arrives as `KEYCODE_BUTTON_SELECT`, and both backends call back on the GL thread.
-- `dispatch(binding)` details: it resolves through the binding's current key; the listener is found through `stage.listeners`.
+- `dispatch(binding)` details: it resolves through the binding's current key; the listener is found through `stage.root.listeners` (`Stage.addListener` adds to the root).
 - Synthesized-touch risk narrowed: `GestureDetector` timing is safe for taps; map edge auto-scroll reads the real mouse.
 - Dev workflow rewritten for the real setup: headless masamune builds everything (JDK and Android SDK in `~/.local/share`, memory-capped `ugradle` wrapper), the Odin installs over wireless adb, and the desktop is optional via a fat JAR. Android Studio is not required.
 - The couch build's launcher name is "Unciv Couch".
 - Added `StickMath.kt`; the debug overlay lives in `ControllerOverlay` from Phase 0 on.
+
+**Dec 4, 2026 — Phase 1 (virtual pointer) built and tested on the Odin with injected input.** See "As built in Phase 1" under the virtual pointer section. Changes from the plan: pointer speed scales with the screen's short side instead of density; scroll-wheel notches need `PointerScrollFocus` on Android; Start, View, LB/RB and LT/RT only fire on the world map without a popup; `dispatch` finds the listener through `stage.root.listeners`.

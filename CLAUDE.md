@@ -40,6 +40,8 @@ libfontconfig so the font-dependent tests pass headless.
   debugging is toggled - ask Ben for the new one if `adb devices` shows nothing):
   adb connect 192.168.0.147:<port>; adb install -r android/build/outputs/apk/couch/Unciv-couch.apk
 - Launch it and turn on the controller debug overlay by tapping through Options: unciv-odin-overlay [screenshot.png]
+- Drive the Odin's controller yourself (sendevent into its evdev node; no Ben needed): unciv-odin-pad press A|B|X|Y|LB|RB|LT|RT|VIEW|START|L3|R3|UP...
+  [hold_s]; unciv-odin-pad stick L|R <x> <y> <seconds>; unciv-odin-pad move <dx> <dy> (virtual pointer, ~5 px accuracy)
 - Screenshot: adb exec-out screencap -p > shot.png   (1920x1080 landscape; `adb shell input tap/swipe` use the same coordinates)
 - Raw controller events: adb shell getevent -lt /dev/input/event7   (the "Xbox Wireless Controller" device; check with getevent -p)
 - Device logs: adb logcat -s Unciv (or filter by the app's pid)
@@ -55,4 +57,5 @@ libfontconfig so the font-dependent tests pass headless.
   what to try with a controller on desktop.
 
 ## Current phase
-Phase 1 - virtual pointer (Phase 0 merged and verified on the Odin, Dec 4, 2026)   <- update this line every session
+Phase 1 - virtual pointer: built on controller/phase-1 and tested on the Odin with injected input (Dec 4, 2026);
+waiting on Ben's 20-turn playtest before merging into controller/main. Next: Phase 2 (map cursor)   <- update this line every session
