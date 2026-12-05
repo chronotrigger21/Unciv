@@ -5,78 +5,152 @@ import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.Group
 import com.badlogic.gdx.scenes.scene2d.Touchable
-import com.badlogic.gdx.scenes.scene2d.ui.Button
-import com.badlogic.gdx.scenes.scene2d.utils.Disableable
+import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane
+import com.badlogic.gdx.scenes.scene2d.ui.SelectBox
+import com.badlogic.gdx.scenes.scene2d.ui.Slider
+import com.badlogic.gdx.scenes.scene2d.ui.TextField
 import com.unciv.models.metadata.ControllerSettings
 import com.unciv.ui.components.input.ActivationTypes
 import com.unciv.ui.components.input.ActorAttachments
 import com.unciv.ui.components.input.KeyboardBinding
 import com.unciv.ui.components.input.KeyboardBindings
 import com.unciv.ui.components.input.activate
-import kotlin.math.abs
+import com.unciv.ui.components.widgets.UncivSlider
+
+/** What Focus mode is focusing: the world screen's HUD (Phase 2/3: the unit action bar) or a popup. */
+enum class FocusScope { Hud, Popup }
 
 /**
- *  Focus mode: a highlight that the d-pad or left stick moves between buttons inside one container.
+ *  Focus mode: a highlight that the d-pad or left stick moves between the widgets under one root.
  *  See docs/controller/DESIGN.md, "Focus navigator".
  *
- *  Phase 2 is deliberately minimal: only Y on the map opens it, on the world screen's unit action bar.
- *  Candidates are visible, touchable, enabled actors with Unciv activation actions, or Scene2D [Button]s (whose
- *  children are skipped). Direction choice is [SpatialScoring]. [ControllerOverlay] draws the ring.
+ *  - Candidates come from [FocusCandidates]; direction choice is [SpatialScoring]. Focus scrolls into view inside
+ *    scroll panes, and when nothing lies in a direction the surrounding pane scrolls a page instead.
+ *  - A activates: Unciv activation actions, else a synthesized tap. SelectBox opens its dropdown, which is then its own
+ *    focus context (up/down choose, A confirms, B cancels). TextField gets keyboard focus and the on-screen keyboard; B
+ *    ends editing. Sliders change by one step with left/right (up/down when vertical). X sends a right-click / long press.
+ *  - Popups default to their Confirm-bound button ([FocusCandidates.defaultIndex]). The unit action bar starts on its
+ *    first button and is left after an action, as in Phase 2.
+ *  - [ControllerOverlay] draws the ring from [ringBounds].
  */
 class FocusNavigator {
-    /** The container focus is limited to; null when Focus mode is off. */
+    /** The root focus is limited to; null when Focus mode is off. */
     var container: Group? = null
         private set
+    var scope = FocusScope.Hud
+        private set
+    /** The focused widget. Can be null in a popup whose content isn't there yet; it's picked as soon as it is. */
     var focused: Actor? = null
         private set
     val isActive get() = container != null
+    /** False after real touch input: the ring is hidden, and the next d-pad or A press only shows it again. */
+    var isRingVisible = true
+        private set
+    /** The focused SelectBox while its dropdown is open. */
+    var dropdown: SelectBox<*>? = null
+        private set
 
-    private var focusedIndex = 0
-    private val candidates = ArrayList<Actor>()
+    val candidates = FocusCandidates()
     private val repeater = DirectionRepeater()
     private var stickDirection: NavAction? = null
+    private var sinceCollect = 0f
+    /** After an action in the unit action bar: close after this many frames, unless a popup took over first. */
+    private var closeAfterFrames = 0
+    /** Center of the last focused widget in stage coordinates, to find its neighbor if it disappears. */
+    private var lastCenterX = 0f
+    private var lastCenterY = 0f
     private val coords = Vector2()
-    private val fromRect = Rectangle()
+    private val tempRect = Rectangle()
 
-    /** Focuses the first candidate in [root]. Returns false (and stays off) if it has none. */
-    fun open(root: Group): Boolean {
-        collect(root)
-        if (candidates.isEmpty()) return false
+    /**
+     *  Starts Focus mode on [root]. Focus goes to [preferred] if it's a candidate, else to the candidate nearest
+     *  ([preferredX], [preferredY]) if given, else the default. A HUD root with no candidates stays off (returns false);
+     *  a popup stays on and waits for its content.
+     */
+    fun open(root: Group, scope: FocusScope, preferred: Actor? = null, preferredX: Float = Float.NaN, preferredY: Float = Float.NaN): Boolean {
+        close()
         container = root
-        setFocus(0)
-        repeater.reset()
-        stickDirection = null
+        this.scope = scope
+        candidates.collect(root)
+        var index = candidates.indexOf(preferred)
+        if (index < 0 && !preferredX.isNaN()) index = candidates.nearestIndex(preferredX, preferredY)
+        if (index < 0) index = defaultIndex()
+        if (index >= 0) setFocus(candidates.actors[index], scroll = true)
+        if (focused == null && scope == FocusScope.Hud) {
+            close()
+            return false
+        }
         return true
     }
 
     fun close() {
+        closeDropdown(choose = false)
+        val current = focused
+        if (current != null && isEditing(current)) endEditing(current)
         container = null
         focused = null
         candidates.clear()
         repeater.reset()
         stickDirection = null
+        closeAfterFrames = 0
+        isRingVisible = true
     }
 
-    /**
-     *  Per frame: keeps the focus on a live candidate (the container may rebuild its buttons, e.g. when paging the unit
-     *  actions) and repeats held directions. Closes itself when the container is gone or has nothing focusable left.
-     */
-    fun update(state: PadState, delta: Float, settings: ControllerSettings) {
-        val root = container
-            ?: return
-        if (root.stage == null || !isShown(root)) {
+    /** Leave the unit action bar after the action that just ran, unless it opened a popup (then focus returns here). */
+    fun closeSoon() {
+        closeAfterFrames = 2
+    }
+
+    /** Real touch or mouse input: hide the ring (the unit action bar closes, as in Phase 2). */
+    fun onRealInput() {
+        if (!isActive) return
+        if (scope == FocusScope.Hud) {
             close()
             return
         }
+        closeDropdown(choose = false)
+        isRingVisible = false
+    }
+
+    private fun defaultIndex(): Int {
+        if (candidates.size == 0) return -1
+        if (scope == FocusScope.Hud) return 0
+        return candidates.defaultIndex()
+    }
+
+    /**
+     *  Per frame: keeps focus on a live candidate (containers rebuild their buttons, popups fill in their content late),
+     *  scrolls with the right stick and repeats held directions. Closes when the root is gone.
+     */
+    fun update(state: PadState, delta: Float, settings: ControllerSettings, scrollSpeed: Float) {
+        val root = container
+            ?: return
+        if (closeAfterFrames > 0) {
+            closeAfterFrames--
+            if (closeAfterFrames == 0) close()
+            return
+        }
+        if (root.stage == null || !FocusCandidates.isShown(root)) {
+            close()
+            return
+        }
+        val box = dropdown
+        if (box != null && !isDropdownOpen(box)) dropdown = null
+
         val current = focused
-        if (current == null || !current.isDescendantOf(root) || !isCandidate(current) || !isShown(current)) {
-            collect(root)
-            if (candidates.isEmpty()) {
+        if (current == null || !isValid(current, root)) {
+            sinceCollect += delta
+            if (current != null || sinceCollect >= RECOLLECT_SECONDS) refocus(root)
+            if (focused == null && scope == FocusScope.Hud) {
                 close()
                 return
             }
-            setFocus(focusedIndex.coerceAtMost(candidates.size - 1))
         }
+
+        val scale = StickMath.stickScale(state.axis(PadAxis.RightX), state.axis(PadAxis.RightY))
+        if (scale > 0f && dropdown == null)
+            FocusScrolling.scrollBy(focused, root, state.axis(PadAxis.RightX) * scale * scrollSpeed * delta,
+                state.axis(PadAxis.RightY) * scale * scrollSpeed * delta)
 
         stickDirection = StickMath.stickDirection(state.axis(PadAxis.LeftX), state.axis(PadAxis.LeftY), stickDirection)
         val held = dpadDirection(state) ?: stickDirection
@@ -84,6 +158,18 @@ class FocusNavigator {
             ?: return
         move(step)
     }
+
+    private fun refocus(root: Group) {
+        sinceCollect = 0f
+        candidates.collect(root)
+        val hadFocus = focused != null
+        focused = null
+        val index = if (hadFocus) candidates.nearestIndex(lastCenterX, lastCenterY) else defaultIndex()
+        if (index >= 0) setFocus(candidates.actors[index], scroll = true)
+    }
+
+    private fun isValid(actor: Actor, root: Group): Boolean =
+        actor.stage != null && actor.isDescendantOf(root) && FocusCandidates.isShown(actor) && FocusCandidates.isCandidate(actor)
 
     /** A d-pad button went down: step right away, then let [update] repeat it while held. */
     fun press(direction: NavAction, settings: ControllerSettings) {
@@ -102,86 +188,264 @@ class FocusNavigator {
     private fun move(direction: NavAction) {
         val root = container
             ?: return
-        val current = focused
-            ?: return
-        collect(root)
-        stageBounds(current, fromRect)
-        // Only runs on navigation input, so allocating here is fine
-        val others = ArrayList<Actor>(candidates.size)
-        val otherRects = ArrayList<Rectangle>(candidates.size)
-        for (candidate in candidates) {
-            if (candidate === current) continue
-            others.add(candidate)
-            otherRects.add(stageBounds(candidate, Rectangle()))
+        if (!isRingVisible) {
+            isRingVisible = true
+            return
         }
-        val best = SpatialScoring.best(fromRect, otherRects, direction)
-        if (best < 0) return
-        setFocus(candidates.indexOf(others[best]))
+        val box = dropdown
+        if (box != null) {
+            moveInDropdown(box, direction)
+            return
+        }
+        val current = focused
+        if (current == null) {
+            refocus(root)
+            return
+        }
+        val editing = editingField()
+        if (editing != null) endEditing(editing)
+        if (adjustSlider(current, direction)) return
+        candidates.collect(root)
+        // Inside a list that can still scroll this way, stay in it: its next item (even one scrolled out of view) beats
+        // anything outside, e.g. Up in Options -> Display goes to the dropdown above, not the tab bar. Page if it has none.
+        val pane = FocusScrolling.scrollablePaneAround(current, root, direction)
+        val best = candidates.best(current, direction, pane)
+        if (best >= 0) setFocus(candidates.actors[best], scroll = true)
+        else FocusScrolling.page(current, root, direction)
+    }
+
+    /** LT / RT: a page up or down in the scroll pane around the focus (or the root's main one). */
+    fun page(down: Boolean) {
+        val root = container
+            ?: return
+        if (dropdown != null) return
+        FocusScrolling.page(focused, root, if (down) NavAction.Down else NavAction.Up)
+    }
+
+    private fun setFocus(actor: Actor, scroll: Boolean) {
+        focused = actor
+        FocusCandidates.stageBounds(actor, tempRect)
+        lastCenterX = tempRect.x + tempRect.width / 2
+        lastCenterY = tempRect.y + tempRect.height / 2
+        if (scroll) FocusScrolling.scrollIntoView(actor)
     }
 
     /**
-     *  A ([secondary] false) or X ([secondary] true) on the focused actor: its Unciv activation action (tap, or
-     *  right-click / long press), else for a plain [Button] a synthesized tap through [tapAt] (stage coordinates).
+     *  A ([secondary] false) or X ([secondary] true) on the focused widget. Synthesized taps go through [tapAt] (stage
+     *  coordinates).
      *
-     *  @return true if Focus mode should stay on: after paging the unit actions ("Show more" / "Back"), or when X did
-     *  nothing. Any other action hands control back to the map.
+     *  @return true if Focus mode should stay on in the unit action bar: after paging its actions ("Show more" / "Back"),
+     *  after widgets that keep focus (dropdown, text field, slider), or when X did nothing. Popups ignore it.
      */
     fun activate(secondary: Boolean, tapAt: (stageX: Float, stageY: Float) -> Unit): Boolean {
+        if (!isRingVisible) {
+            isRingVisible = true
+            return true
+        }
+        val box = dropdown
+        if (box != null) {
+            if (!secondary) closeDropdown(choose = true)
+            return true
+        }
         val actor = focused
-            ?: return false
+            ?: return true
+        if (secondary) return !actor.activate(ActivationTypes.RightClick)
+        when (actor) {
+            is SelectBox<*> -> {
+                actor.showScrollPane()
+                if (isDropdownOpen(actor)) dropdown = actor
+                return true
+            }
+            is TextField -> {
+                if (isEditing(actor)) endEditing(actor)
+                else beginEditing(actor)
+                return true
+            }
+            is Slider, is UncivSlider -> return true
+        }
         val paging = isPagingButton(actor)
-        val handled = actor.activate(if (secondary) ActivationTypes.RightClick else ActivationTypes.Tap)
-        if (!handled && secondary) return true
-        if (!handled) {
+        if (!actor.activate(ActivationTypes.Tap)) {
             actor.localToStageCoordinates(coords.set(actor.width / 2, actor.height / 2))
             tapAt(coords.x, coords.y)
         }
         return paging
     }
 
-    private fun setFocus(index: Int) {
-        focusedIndex = index
-        focused = candidates[index]
-    }
-
-    private fun collect(root: Group) {
-        candidates.clear()
-        collectFrom(root)
-    }
-
-    private fun collectFrom(group: Group) {
-        for (child in group.children) {
-            if (!child.isVisible) continue
-            if (isCandidate(child)) {
-                candidates.add(child) // a button's label and icon are not separate targets
-                continue
-            }
-            if (child is Group && child.touchable != Touchable.disabled) collectFrom(child)
+    /** B: closes an open dropdown or ends text editing. Returns false if it did neither (then B means "back"). */
+    fun cancel(): Boolean {
+        if (dropdown != null) {
+            closeDropdown(choose = false)
+            return true
         }
+        val editing = editingField()
+            ?: return false
+        endEditing(editing)
+        return true
+    }
+
+    //region Widgets
+
+    private fun isDropdownOpen(box: SelectBox<*>): Boolean = box.scrollPane.hasParent() && box.list.isTouchable
+
+    private fun moveInDropdown(box: SelectBox<*>, direction: NavAction) {
+        val list = box.list
+        val index = FocusMath.listStep(list.selectedIndex, list.items.size, direction)
+        if (index < 0) return
+        list.selectedIndex = index
+        itemBounds(box, index, tempRect)
+        box.scrollPane.scrollTo(tempRect.x, tempRect.y, tempRect.width, tempRect.height)
+    }
+
+    /** The bounds of item [index] of [box]'s open list, in the list's own coordinates (as libGDX's List draws it). */
+    private fun itemBounds(box: SelectBox<*>, index: Int, out: Rectangle): Rectangle {
+        val list = box.list
+        val background = list.style.background
+        val top = background?.topHeight ?: 0f
+        val left = background?.leftWidth ?: 0f
+        val right = background?.rightWidth ?: 0f
+        val itemHeight = list.itemHeight
+        return out.set(left, list.height - top - (index + 1) * itemHeight, list.width - left - right, itemHeight)
+    }
+
+    private fun closeDropdown(choose: Boolean) {
+        @Suppress("UNCHECKED_CAST")
+        val box = dropdown as SelectBox<Any>?
+            ?: return
+        dropdown = null
+        if (!isDropdownOpen(box)) return
+        val list = box.list
+        if (choose) {
+            // As libGDX's own click on the list: clearing first makes choosing the current item fire a change event too
+            val selected = list.selected
+            if (selected != null) box.selection.items().clear()
+            box.selection.choose(selected)
+        } else {
+            list.selection.set(box.selected)
+        }
+        box.hideScrollPane()
+    }
+
+    /**
+     *  The text field in the container being edited, focused or not: popups such as AskTextPopup give their field the
+     *  keyboard focus (and open the on-screen keyboard) themselves while focus sits on their OK button.
+     */
+    private fun editingField(): TextField? {
+        val root = container
+            ?: return null
+        val field = root.stage?.keyboardFocus as? TextField
+            ?: return null
+        return if (field.isDescendantOf(root)) field else null
+    }
+
+    private fun isEditing(actor: Actor): Boolean = actor is TextField && actor.stage != null && actor.stage.keyboardFocus === actor
+
+    private fun beginEditing(field: TextField) {
+        val stage = field.stage
+            ?: return
+        stage.keyboardFocus = field
+        field.selectAll()
+        field.onscreenKeyboard.show(field)
+    }
+
+    private fun endEditing(actor: Actor) {
+        val field = actor as? TextField
+            ?: return
+        field.onscreenKeyboard.close()
+        val stage = field.stage
+            ?: return
+        if (stage.keyboardFocus === field) stage.keyboardFocus = null
+    }
+
+    /** Left/right (up/down on a vertical slider) change a focused slider by one step. Returns false for other directions. */
+    private fun adjustSlider(actor: Actor, direction: NavAction): Boolean {
+        val slider = when (actor) {
+            is Slider -> actor
+            is UncivSlider -> innerSlider(actor)
+            else -> null
+        } ?: return false
+        val vertical = slider.isVertical
+        val alongAxis = if (vertical) direction == NavAction.Up || direction == NavAction.Down
+            else direction == NavAction.Left || direction == NavAction.Right
+        if (!alongAxis) return false
+        if (slider.isDisabled) return true
+        val increase = direction == NavAction.Right || direction == NavAction.Up
+        if (actor is UncivSlider && pressPlusMinus(actor, increase)) return true
+        // ProgressBar.setValue fires a ChangeEvent, so the slider's listeners run as if it was dragged
+        slider.value = FocusMath.sliderStep(slider.value, slider.minValue, slider.maxValue, slider.stepSize, increase)
+        return true
+    }
+
+    private fun innerSlider(group: UncivSlider): Slider? {
+        for (child in group.children) if (child is Slider) return child
+        return null
+    }
+
+    /** UncivSlider's own +/- buttons (first and last clickable child) respect its snap values; use them when present. */
+    private fun pressPlusMinus(group: UncivSlider, increase: Boolean): Boolean {
+        var minus: Actor? = null
+        var plus: Actor? = null
+        for (child in group.children) {
+            if (child is Slider) continue
+            if (ActorAttachments.getOrNull(child)?.activationActions.isNullOrEmpty()) continue
+            if (minus == null) minus = child
+            plus = child
+        }
+        if (minus == null || plus == null || minus === plus) return false
+        val button = if (increase) plus else minus
+        // At either end the button is untouchable: nothing to do
+        if (button.touchable == Touchable.enabled) button.activate(ActivationTypes.Tap)
+        return true
+    }
+
+    //endregion
+
+    /**
+     *  The ring's bounds in stage coordinates, clipped to the scroll panes around the widget: the focused widget, or the
+     *  chosen item of an open dropdown. Returns the actor the ring belongs to (for its stage), or null if nothing to draw.
+     */
+    fun ringBounds(out: Rectangle): Actor? {
+        if (!isRingVisible) return null
+        val box = dropdown
+        if (box != null) {
+            val list = box.list
+            val index = list.selectedIndex
+            if (index < 0) return null
+            itemBounds(box, index, tempRect)
+            list.localToStageCoordinates(coords.set(tempRect.x, tempRect.y))
+            val x = coords.x
+            val y = coords.y
+            list.localToStageCoordinates(coords.set(tempRect.x + tempRect.width, tempRect.y + tempRect.height))
+            out.set(x, y, coords.x - x, coords.y - y)
+            return if (clipToPanes(list, out)) list else null
+        }
+        val actor = focused
+            ?: return null
+        FocusCandidates.stageBounds(actor, out)
+        return if (clipToPanes(actor, out)) actor else null
+    }
+
+    private val paneRect = Rectangle()
+
+    private fun clipToPanes(actor: Actor, rect: Rectangle): Boolean {
+        var parent = actor.parent
+        while (parent != null) {
+            if (parent is ScrollPane) {
+                FocusCandidates.stageBounds(parent, paneRect)
+                val left = maxOf(rect.x, paneRect.x)
+                val bottom = maxOf(rect.y, paneRect.y)
+                val right = minOf(rect.x + rect.width, paneRect.x + paneRect.width)
+                val top = minOf(rect.y + rect.height, paneRect.y + paneRect.height)
+                if (right <= left || top <= bottom) return false
+                rect.set(left, bottom, right - left, top - bottom)
+            }
+            parent = parent.parent
+        }
+        return true
     }
 
     companion object {
-        fun isCandidate(actor: Actor): Boolean {
-            if (actor.touchable != Touchable.enabled) return false
-            if (actor is Disableable && actor.isDisabled) return false
-            if (actor.width <= 0f || actor.height <= 0f) return false
-            if (actor is Button) return true
-            val attachments = ActorAttachments.getOrNull(actor)
-                ?: return false
-            val actions = attachments.activationActions
-                ?: return false
-            return actions.isNotEmpty()
-        }
-
-        /** The actor and all its ancestors are visible. */
-        fun isShown(actor: Actor): Boolean {
-            var current: Actor? = actor
-            while (current != null) {
-                if (!current.isVisible) return false
-                current = current.parent
-            }
-            return true
-        }
+        /** How often a popup still waiting for focusable content is walked again. */
+        const val RECOLLECT_SECONDS = 0.25f
 
         /** The unit action bar's paging buttons ("Show more" / "Back"), recognized by their key bindings. */
         private fun isPagingButton(actor: Actor): Boolean {
@@ -191,15 +455,7 @@ class FocusNavigator {
                 || KeyboardBindings[KeyboardBinding.HideAdditionalActions] in shortcuts
         }
 
-        private val corner = Vector2()
-
         /** [actor]'s bounds in stage coordinates, written into [out]. */
-        fun stageBounds(actor: Actor, out: Rectangle): Rectangle {
-            actor.localToStageCoordinates(corner.set(0f, 0f))
-            val left = corner.x
-            val bottom = corner.y
-            actor.localToStageCoordinates(corner.set(actor.width, actor.height))
-            return out.set(minOf(left, corner.x), minOf(bottom, corner.y), abs(corner.x - left), abs(corner.y - bottom))
-        }
+        fun stageBounds(actor: Actor, out: Rectangle): Rectangle = FocusCandidates.stageBounds(actor, out)
     }
 }

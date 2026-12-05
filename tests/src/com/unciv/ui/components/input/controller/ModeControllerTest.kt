@@ -2,6 +2,7 @@ package com.unciv.ui.components.input.controller
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -15,15 +16,17 @@ class ModeControllerTest {
     fun pickFollowsTheDesign() {
         assertEquals(ControllerMode.Map, ModeController.pick(isWorldScreen = true, hasPopup = false, isPointerForced = false, isFocusActive = false))
         assertEquals(ControllerMode.Focus, ModeController.pick(isWorldScreen = true, hasPopup = false, isPointerForced = false, isFocusActive = true))
-        assertEquals(ControllerMode.Pointer, ModeController.pick(isWorldScreen = true, hasPopup = true, isPointerForced = false, isFocusActive = false))
+        assertEquals(ControllerMode.Focus, ModeController.pick(isWorldScreen = true, hasPopup = true, isPointerForced = false, isFocusActive = false))
+        assertEquals(ControllerMode.Focus, ModeController.pick(isWorldScreen = false, hasPopup = true, isPointerForced = false, isFocusActive = false))
         assertEquals(ControllerMode.Pointer, ModeController.pick(isWorldScreen = false, hasPopup = false, isPointerForced = false, isFocusActive = false))
+        assertEquals(ControllerMode.Pointer, ModeController.pick(isWorldScreen = false, hasPopup = true, isPointerForced = true, isFocusActive = false))
         assertEquals(ControllerMode.Pointer, ModeController.pick(isWorldScreen = true, hasPopup = false, isPointerForced = true, isFocusActive = true))
     }
 
     @Test
-    fun popupsSwitchToPointerAndBack() {
+    fun popupsSwitchToFocusAndBack() {
         assertEquals(ControllerMode.Map, modes.update(worldScreen, null, isWorldScreen = true, isFocusActive = false))
-        assertEquals(ControllerMode.Pointer, modes.update(worldScreen, popup, isWorldScreen = true, isFocusActive = false))
+        assertEquals(ControllerMode.Focus, modes.update(worldScreen, popup, isWorldScreen = true, isFocusActive = false))
         assertTrue(modes.contextChanged)
         assertEquals(ControllerMode.Map, modes.update(worldScreen, null, isWorldScreen = true, isFocusActive = false))
     }
@@ -55,5 +58,20 @@ class ModeControllerTest {
         modes.update(worldScreen, popup, isWorldScreen = true, isFocusActive = false)
         assertFalse(modes.isPointerForced)
         assertEquals(ControllerMode.Map, modes.update(worldScreen, null, isWorldScreen = true, isFocusActive = false))
+    }
+
+    @Test
+    fun contextIsThePopupElseTheScreen() {
+        modes.update(worldScreen, null, isWorldScreen = true, isFocusActive = false)
+        assertSame(worldScreen, modes.context)
+        modes.update(worldScreen, popup, isWorldScreen = true, isFocusActive = false)
+        assertSame(popup, modes.context)
+    }
+
+    @Test
+    fun popupsOnOtherScreensUseFocusAndReturnToPointer() {
+        assertEquals(ControllerMode.Pointer, modes.update(otherScreen, null, isWorldScreen = false, isFocusActive = false))
+        assertEquals(ControllerMode.Focus, modes.update(otherScreen, popup, isWorldScreen = false, isFocusActive = true))
+        assertEquals(ControllerMode.Pointer, modes.update(otherScreen, null, isWorldScreen = false, isFocusActive = false))
     }
 }

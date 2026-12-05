@@ -8,11 +8,13 @@ enum class ControllerMode { Map, Focus, Pointer }
  *  Works out which mode the controller is in. See docs/controller/DESIGN.md, "Mode controller".
  *
  *  The mode is derived from the game every frame rather than kept on a stack that screens and popups would have to
- *  update, so it needs no hooks and can't fall out of sync. Phase 2 is the minimal version:
- *  - World screen with no popup open: Map mode, or Focus mode while the player is in the unit action bar (Y).
- *  - Anything else (popups, other screens): Pointer mode.
+ *  update, so it needs no hooks and can't fall out of sync:
+ *  - Any popup: Focus mode, limited to the popup.
+ *  - World screen with no popup: Map mode, or Focus mode while the player is in the unit action bar (Y).
+ *  - Any other screen: Pointer mode (until Phase 4 gives screens focus support).
  *  - L3 forces Pointer mode until it's pressed again or the context (screen or popup) changes.
  *
+ *  [memory] remembers the focus per context (the popup, else the screen), so leaving a popup puts focus back where it was.
  *  Pure logic: [ControllerInput] passes the screen and popup instances and whether Focus is active.
  */
 class ModeController {
@@ -24,9 +26,14 @@ class ModeController {
     var contextChanged = false
         private set
 
+    val memory = FocusMemory()
+
     // Weak, so a disposed screen or popup isn't kept alive just because it was the last context
     private var screenRef: WeakReference<Any>? = null
     private var popupRef: WeakReference<Any>? = null
+
+    /** The current context: the popup if one is open, else the screen. Read it before [update] to know what was left. */
+    val context: Any? get() = popupRef?.get() ?: screenRef?.get()
 
     /** Call once per frame before handling input. Returns the current mode. */
     fun update(screen: Any?, popup: Any?, isWorldScreen: Boolean, isFocusActive: Boolean): ControllerMode {
@@ -54,7 +61,8 @@ class ModeController {
     companion object {
         fun pick(isWorldScreen: Boolean, hasPopup: Boolean, isPointerForced: Boolean, isFocusActive: Boolean): ControllerMode {
             if (isPointerForced) return ControllerMode.Pointer
-            if (!isWorldScreen || hasPopup) return ControllerMode.Pointer
+            if (hasPopup) return ControllerMode.Focus
+            if (!isWorldScreen) return ControllerMode.Pointer
             if (isFocusActive) return ControllerMode.Focus
             return ControllerMode.Map
         }

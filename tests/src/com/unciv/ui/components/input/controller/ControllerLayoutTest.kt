@@ -61,4 +61,20 @@ class ControllerLayoutTest {
         assertEquals(NavAction.Cancel, focus[PadButton.Y])
         assertNull(focus[PadButton.LB]) // falls through to the map
     }
+
+    @Test
+    fun popupFocusPagesWithTheTriggersAndNeverFallsThrough() {
+        val popup = ControllerLayout.popupFocus
+        assertEquals(NavAction.Confirm, popup[PadButton.A])
+        assertEquals(NavAction.Secondary, popup[PadButton.X])
+        assertEquals(NavAction.Cancel, popup[PadButton.B])
+        assertEquals(NavAction.PageUp, popup[PadButton.LT])
+        assertEquals(NavAction.PageDown, popup[PadButton.RT])
+        assertEquals(NavAction.Down, popup[PadButton.DpadDown])
+        assertEquals(NavAction.TogglePointer, popup[PadButton.L3])
+        // World-screen buttons do nothing while a popup is open
+        assertNull(popup[PadButton.Start])
+        assertNull(popup[PadButton.LB])
+        assertEquals(popup.size, popup.values.toSet().size)
+    }
 }
