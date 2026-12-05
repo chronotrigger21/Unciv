@@ -36,7 +36,13 @@ libfontconfig so the font-dependent tests pass headless.
 - Unit tests: ugradle tests:test   (one class: --tests '*StickMathTest*')
 - Android APK: ugradle android:assembleCouch -> android/build/outputs/apk/couch/
 - Desktop fat JAR for Ben's PC: ugradle desktop:dist -> desktop/build/libs/
-- Install on the Odin (wireless adb, see DESIGN.md "Dev environment"): adb connect <ip>:<port>; adb install -r <apk>
+- Odin over wireless adb (paired with masamune; Odin at 192.168.0.147, the connect port changes whenever Wireless
+  debugging is toggled - ask Ben for the new one if `adb devices` shows nothing):
+  adb connect 192.168.0.147:<port>; adb install -r android/build/outputs/apk/couch/Unciv-couch.apk
+- Launch it and turn on the controller debug overlay by tapping through Options: unciv-odin-overlay [screenshot.png]
+- Screenshot: adb exec-out screencap -p > shot.png   (1920x1080 landscape; `adb shell input tap/swipe` use the same coordinates)
+- Raw controller events: adb shell getevent -lt /dev/input/event7   (the "Xbox Wireless Controller" device; check with getevent -p)
+- Never `pkill -f` with a pattern that also appears in your own command line: it kills the shell running it
 - Device logs: adb logcat -s Unciv (or filter by the app's pid)
 - Web compile check (only before an upstream PR): ugradle -Pweb :web:compileKotlin
 - Never run desktop:run here (no display).
@@ -49,4 +55,4 @@ libfontconfig so the font-dependent tests pass headless.
   what to try with a controller on desktop.
 
 ## Current phase
-Phase 0 - foundation and spike (code done on controller/phase-0; waiting on device testing)   <- update this line every session
+Phase 1 - virtual pointer (Phase 0 merged and verified on the Odin, Dec 4, 2026)   <- update this line every session
