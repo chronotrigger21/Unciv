@@ -122,9 +122,11 @@ class FocusCandidates {
 
     /**
      *  Index of the best candidate in [direction] from [from] (which may or may not be a candidate), or -1.
-     *  With [within], only candidates inside that group count; with [accept], only those whose stage bounds it accepts.
+     *  With [within], only candidates inside that group count; with [outside], only those not inside that actor; with
+     *  [accept], only those whose stage bounds it accepts.
      */
-    fun best(from: Actor, direction: NavAction, within: Group? = null, accept: ((Rectangle) -> Boolean)? = null): Int {
+    fun best(from: Actor, direction: NavAction, within: Group? = null, accept: ((Rectangle) -> Boolean)? = null,
+             outside: Actor? = null): Int {
         val fromRect = stageBounds(from, Rectangle())
         val others = ArrayList<Rectangle>(size)
         val otherClips = ArrayList<Any?>(size)
@@ -132,6 +134,7 @@ class FocusCandidates {
         for (index in actors.indices) {
             if (actors[index] === from) continue
             if (within != null && !actors[index].isDescendantOf(within)) continue
+            if (outside != null && actors[index].isDescendantOf(outside)) continue
             if (accept != null && !accept(rects[index])) continue
             others.add(rects[index])
             otherClips.add(clips[index])

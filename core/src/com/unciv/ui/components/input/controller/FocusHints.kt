@@ -8,6 +8,7 @@ import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane
 import com.unciv.ui.components.widgets.TabbedPager
 import com.unciv.ui.screens.cityscreen.CityScreen
 import com.unciv.ui.screens.civilopediascreen.CivilopediaScreen
+import com.unciv.ui.screens.diplomacyscreen.DiplomacyScreen
 import com.unciv.ui.screens.mapeditorscreen.MapEditorScreen
 import com.unciv.ui.screens.pickerscreens.PickerScreen
 import com.unciv.ui.screens.pickerscreens.PolicyPickerScreen
@@ -165,6 +166,18 @@ object FocusHints {
                 CivilopediaFocus.neighbor(context as CivilopediaScreen, candidates, from, direction)
             },
         ),
+
+        // Diplomacy: the civ list (left) and the selected civ's diplomacy or trade table (right) are the two sides of a
+        // SplitPane, and the list runs the full height of the screen, so geometry crossed between them (Down in the trade
+        // table went to a civ). Up / Down stay on their side; Right from the list goes into the right side; Left from the
+        // right side's left edge goes back to the selected civ (SideNavigation). Start on the selected civ, if any.
+        DiplomacyScreen::class.java to FocusHint(
+            defaultFocus = { context, _ -> DiplomacyFocus.selectedCiv(context as DiplomacyScreen) },
+            neighbor = { context, candidates, from, direction ->
+                DiplomacyFocus.neighbor(context as DiplomacyScreen, candidates, from, direction)
+            },
+        ),
+
     ))
 
     fun forContext(context: Any): FocusHint = table.resolve(context.javaClass)
