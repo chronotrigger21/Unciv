@@ -57,4 +57,4 @@ libfontconfig so the font-dependent tests pass headless.
   what to try with a controller on desktop.
 
 ## Current phase
-Phase 2 - map cursor (Phase 1 virtual pointer playtested by Ben and merged into controller/main, Dec 4, 2026)   <- update this line every session
+Phase 3 - focus core and popups (Phase 2 map cursor playtested by Ben and merged into controller/main, Dec 4, 2026)   <- update this line every session
