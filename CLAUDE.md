@@ -57,5 +57,4 @@ libfontconfig so the font-dependent tests pass headless.
   what to try with a controller on desktop.
 
 ## Current phase
-Phase 1 - virtual pointer: built on controller/phase-1 and tested on the Odin with injected input (Dec 4, 2026);
-waiting on Ben's 20-turn playtest before merging into controller/main. Next: Phase 2 (map cursor)   <- update this line every session
+Phase 2 - map cursor (Phase 1 virtual pointer playtested by Ben and merged into controller/main, Dec 4, 2026)   <- update this line every session

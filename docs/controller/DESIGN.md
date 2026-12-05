@@ -117,7 +117,7 @@ Button names follow Xbox positions: A = bottom face button, B = right, X = left,
 3. **New screens grab focus** on a sensible first widget (the screen's primary button or the first list entry). Popping a screen restores the previous screen's focus.
 4. **Screens without focus support fall back to Pointer mode automatically**, with the pointer starting in the screen's center.
 5. **Touch, mouse and keyboard always work.** Touching the screen or moving the mouse hides the focus highlight and the pointer until the controller is used again.
-6. **Turn end is never accidental.** Start only ends the turn when the Next Turn button itself says "Next turn"; otherwise it performs the pending action shown on the button.
+6. **Turn end is never accidental.** Start performs the pending action shown on the Next Turn button (Next unit, Pick a tech...) with a plain press. When the button says "Next turn", Start must be held for half a second, with a progress bar on the button, before the turn ends (decided after Phase 1).
 7. **Every timing and speed is a setting:** stick deadzone (default 0.25), cursor and pointer speed, repeat delay (default 350 ms) and repeat rate (default 90 ms).
 
 ## Architecture
@@ -283,7 +283,7 @@ The mode controller derives its state from the game every frame instead of keepi
 - The right stick sends whole wheel notches (8 per second at full deflection, the first one immediately), on its dominant axis only, because `ZoomableScrollPane` zooms one step per `scrolled` call whatever the amount and treats any positive amount on either axis as "zoom out".
 - **Scroll focus.** `Stage.scrolled` goes to the stage's scroll focus (or the root), never to the actor under the mouse. Unciv's `AutoScrollPane` grabs focus on mouse *enter*, but libGDX only fires enter/exit for the mouse on desktop, so on Android the pointer's scrolling did nothing in lists. `PointerScrollFocus` therefore moves the focus, for the duration of each notch, to the nearest `ScrollPane` under the pointer that can scroll in that direction, then restores it. The event itself still goes through `Gdx.input.inputProcessor`.
 - **B** sends a Back key down/up through the input processor; every popup and screen already handles Back (`KeyShortcutListener` treats ESC and Back alike). On the world map that is `DeselectOrQuit`.
-- **Start, View, LB/RB, LT/RT** fire `NextTurn`, `Menu`, `PrevIdleButton` / `NextIdleButton`, `ZoomOut` / `ZoomIn` through `KeyShortcutListener.dispatch`, **only on the world screen with no popup open and input enabled**: dispatch fires whatever the binding's key is bound to on the current screen, and `NextTurn`'s default key N means "Start new game" on the main menu. Start does whatever the Next Turn button currently shows (Next unit, Pick a tech, Pick construction...), so rule 6 holds.
+- **Start, View, LB/RB, LT/RT** fire `NextTurn`, `Menu`, `PrevIdleButton` / `NextIdleButton`, `ZoomOut` / `ZoomIn` through `KeyShortcutListener.dispatch`, **only on the world screen with no popup open and input enabled**: dispatch fires whatever the binding's key is bound to on the current screen, and `NextTurn`'s default key N means "Start new game" on the main menu. Start does whatever the Next Turn button currently shows (Next unit, Pick a tech, Pick construction...) on a plain press; when the button would end the turn (`NextTurnButton.isNextTurnAction()`, a one-line hook) Start must be held for `ControllerSettings.endTurnHoldSeconds` (0.5 s) instead. `HoldTimer` times it, `ControllerOverlay` draws a gold bar filling along the bottom of the button, and releasing early, a popup opening or input being disabled cancels it.
 - Quirk: `WorldScreen` registers zoom on the hard-coded keys NUMPAD_ADD/SUBTRACT rather than through the `ZoomIn`/`ZoomOut` bindings, so LT/RT stop working if the player rebinds those two. Fine for now; Phase 2's map cursor can zoom through `mapHolder` directly if it matters.
 - The d-pad, Y and R3 do nothing in Phase 1.
 
@@ -348,6 +348,7 @@ Small glyphs (A, Start, View) beside key buttons such as Next Turn and the menu,
 | Stick deadzone | 0.25 |
 | Map cursor speed | medium |
 | Pointer speed | medium |
+| Hold Start to end the turn | 0.5 s (0 = plain press) |
 | Repeat delay / rate | 350 ms / 90 ms |
 | Invert vertical axes | off |
 | Use Pointer mode on screens without focus support | on |
@@ -476,7 +477,7 @@ The two biggest risks are double input on Android and the long tail of awkward s
 ### Open questions to settle by playing
 
 - **What the d-pad does on the map:** jump into the HUD (current design) or step the cursor one hex. Decide after Phase 2; keep the other as a setting.
-- **Start for Next Turn:** a plain press (current design) or press-and-hold to end the turn. Decide after Phase 1.
+- ~~**Start for Next Turn:** a plain press or press-and-hold to end the turn.~~ Decided Dec 4, 2026 after the Phase 1 playtest: a short hold (0.5 s) when it would end the turn, a plain press for every other Next Turn button action.
 - **Hover info:** whether the tile info panel should follow the cursor or only change on A.
 - **Desktop on ARM Linux:** if you ever run the desktop build on an ARM Linux device, confirm Jamepad ships natives for it first.
 
@@ -543,3 +544,5 @@ If the fork turns out well:
 - Added `StickMath.kt`; the debug overlay lives in `ControllerOverlay` from Phase 0 on.
 
 **Dec 4, 2026 — Phase 1 (virtual pointer) built and tested on the Odin with injected input.** See "As built in Phase 1" under the virtual pointer section. Changes from the plan: pointer speed scales with the screen's short side instead of density; scroll-wheel notches need `PointerScrollFocus` on Android; Start, View, LB/RB and LT/RT only fire on the world map without a popup; `dispatch` finds the listener through `stage.root.listeners`.
+
+**Dec 4, 2026 — Phase 1 playtested and merged.** Ben played 20 turns on the Odin with the controller only: no issues; pointer speed and size and the right stick's scroll and zoom rate feel right. One change from the playtest: Start needs a 0.5 s hold to end the turn (rule 6, Settings). Phase 1 merged into `controller/main`.
