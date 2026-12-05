@@ -79,4 +79,27 @@ class StickMathTest {
         assertFalse(StickMath.triggerPressed(0.4f, wasPressed = false))
         assertFalse(StickMath.triggerPressed(0.35f, wasPressed = true))
     }
+
+    @Test
+    fun stickDirectionNeedsAFirmPush() {
+        assertEquals(null, StickMath.stickDirection(0.45f, 0f, null))
+        assertEquals(NavAction.Right, StickMath.stickDirection(0.55f, 0f, null))
+        assertEquals(NavAction.Left, StickMath.stickDirection(-0.6f, 0.1f, null))
+        assertEquals(NavAction.Up, StickMath.stickDirection(0.1f, -0.9f, null)) // y positive = down
+        assertEquals(NavAction.Down, StickMath.stickDirection(0f, 0.9f, null))
+    }
+
+    @Test
+    fun stickDirectionHasHysteresis() {
+        assertEquals(NavAction.Right, StickMath.stickDirection(0.45f, 0f, NavAction.Right)) // held until below 0.4
+        assertEquals(null, StickMath.stickDirection(0.35f, 0f, NavAction.Right))
+    }
+
+    @Test
+    fun stickDirectionDoesNotFlickerNearADiagonal() {
+        // Slightly more vertical than horizontal, but Right was already held: stays Right
+        assertEquals(NavAction.Right, StickMath.stickDirection(0.6f, 0.65f, NavAction.Right))
+        // Clearly vertical now: switches
+        assertEquals(NavAction.Down, StickMath.stickDirection(0.4f, 0.8f, NavAction.Right))
+    }
 }
