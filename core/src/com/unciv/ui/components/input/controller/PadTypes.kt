@@ -35,8 +35,9 @@ sealed class PadEvent(val device: String) {
 /**
  *  Current state of the gamepad, built from [PadEvent]s.
  *
- *  Triggers can arrive either as buttons (Android) or as axes (desktop); either way they end up as
- *  [PadButton.LT] / [PadButton.RT] presses, using [StickMath.triggerPressed] for the axis case.
+ *  Triggers arrive as axes (desktop, and Android through `AndroidControllerStarter`'s trigger listener) and on Android
+ *  also as the library's own L2/R2 button events. Either way they end up as [PadButton.LT] / [PadButton.RT] presses,
+ *  using [StickMath.triggerPressed] for the axis case.
  */
 class PadState {
     private val pressed = BooleanArray(PadButton.entries.size)
@@ -45,25 +46,35 @@ class PadState {
     fun isPressed(button: PadButton) = pressed[button.ordinal]
     fun axis(axis: PadAxis) = axes[axis.ordinal]
 
-    fun apply(event: PadEvent) {
+    /**
+     *  Updates the state from [event]. Returns the trigger button ([PadButton.LT] or [PadButton.RT]) if [event] is a
+     *  trigger axis that just crossed the press or release threshold, so the caller can treat it as a button press
+     *  or release ([isPressed] tells which); null otherwise.
+     */
+    fun apply(event: PadEvent): PadButton? {
         when (event) {
             is PadEvent.ButtonDown -> if (event.button != null) pressed[event.button.ordinal] = true
             is PadEvent.ButtonUp -> if (event.button != null) pressed[event.button.ordinal] = false
-            is PadEvent.AxisMoved -> applyAxis(event)
+            is PadEvent.AxisMoved -> return applyAxis(event)
             is PadEvent.Connected -> {}
             is PadEvent.Disconnected -> clear()
         }
+        return null
     }
 
-    private fun applyAxis(event: PadEvent.AxisMoved) {
-        if (event.axis == null) return
+    private fun applyAxis(event: PadEvent.AxisMoved): PadButton? {
+        if (event.axis == null) return null
         axes[event.axis.ordinal] = event.value
         val trigger = when (event.axis) {
             PadAxis.LeftTrigger -> PadButton.LT
             PadAxis.RightTrigger -> PadButton.RT
-            else -> return
+            else -> return null
         }
-        pressed[trigger.ordinal] = StickMath.triggerPressed(event.value, pressed[trigger.ordinal])
+        val wasPressed = pressed[trigger.ordinal]
+        val isNowPressed = StickMath.triggerPressed(event.value, wasPressed)
+        if (isNowPressed == wasPressed) return null
+        pressed[trigger.ordinal] = isNowPressed
+        return trigger
     }
 
     fun clear() {

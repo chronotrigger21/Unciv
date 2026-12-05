@@ -190,7 +190,7 @@ object ControllerOverlay {
 
         appendStick("\nLeft stick ", PadAxis.LeftX, PadAxis.LeftY)
         appendStick("\nRight stick", PadAxis.RightX, PadAxis.RightY)
-        sb.append("\nTriggers (desktop axes): ")
+        sb.append("\nTriggers: ")
         sb.append(format(ControllerInput.state.axis(PadAxis.LeftTrigger))).append(" / ")
         sb.append(format(ControllerInput.state.axis(PadAxis.RightTrigger)))
 

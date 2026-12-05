@@ -122,7 +122,11 @@ object ControllerInput {
     }
 
     private fun handle(event: PadEvent) {
-        state.apply(event)
+        // A trigger can be pressed twice over on Android: by its axis (our threshold) and by the library's own L2/R2
+        // button event (which only fires at exactly full travel). Only the first one counts; see PadState.
+        val button = buttonOf(event)
+        val wasPressed = button != null && state.isPressed(button)
+        val triggerEdge = state.apply(event)
         when (event) {
             is PadEvent.Connected -> {
                 if (event.device !in connected) connected.add(event.device)
@@ -136,16 +140,25 @@ object ControllerInput {
             is PadEvent.AxisMoved -> {
                 if (event.axis == null) lastUnknownAxis = event
                 noteInput(event)
+                if (triggerEdge == null) return
+                if (state.isPressed(triggerEdge)) buttonDown(triggerEdge)
+                else buttonUp(triggerEdge)
             }
             is PadEvent.ButtonDown -> {
                 noteInput(event)
-                if (event.button != null) buttonDown(event.button)
+                if (event.button != null && !wasPressed) buttonDown(event.button)
             }
             is PadEvent.ButtonUp -> {
                 noteInput(event)
-                if (event.button != null) buttonUp(event.button)
+                if (event.button != null && wasPressed) buttonUp(event.button)
             }
         }
+    }
+
+    private fun buttonOf(event: PadEvent): PadButton? = when (event) {
+        is PadEvent.ButtonDown -> event.button
+        is PadEvent.ButtonUp -> event.button
+        else -> null
     }
 
     private fun noteInput(event: PadEvent) {
