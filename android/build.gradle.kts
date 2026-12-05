@@ -20,6 +20,7 @@ android {
             assets.directories += "assets"
             jniLibs.directories += "libs"
         }
+        maybeCreate("couch").res.directories += "res-couch" // controller fork: launcher name
     }
     packaging {
         resources.excludes += "META-INF/robovm/ios/robovm.xml"
@@ -58,6 +59,14 @@ android {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             isDebuggable = false
+        }
+        // controller fork: installs beside the store version; based on release because debuggable builds run slower
+        create("couch") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".couch"
+            versionNameSuffix = "-couch"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
         }
     }
 

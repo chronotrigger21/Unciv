@@ -7,6 +7,7 @@ kotlin = "2.4.20"
 coroutines = "1.10.2" # 1.11.0 causes IDEA profiler to break :( 
 
 gdx = "1.14.2"
+gdxControllers = "2.2.4" # controller fork
 discord = "v2.0.1"
 
 ktor = "3.5.2"
@@ -52,6 +53,10 @@ gdx-tools = { group = "com.badlogicgames.gdx", name = "gdx-tools", version.ref =
 gdx-backend-desktop = { group = "com.badlogicgames.gdx", name = "gdx-backend-lwjgl3", version.ref = "gdx" }
 gdx-backend-android = { group = "com.badlogicgames.gdx", name = "gdx-backend-android", version.ref = "gdx" }
 gdx-backend-headless = { group = "com.badlogicgames.gdx", name = "gdx-backend-headless", version.ref = "gdx" }
+# controller fork
+gdx-controllers-core = { group = "com.badlogicgames.gdx-controllers", name = "gdx-controllers-core", version.ref = "gdxControllers" }
+gdx-controllers-desktop = { group = "com.badlogicgames.gdx-controllers", name = "gdx-controllers-desktop", version.ref = "gdxControllers" }
+gdx-controllers-android = { group = "com.badlogicgames.gdx-controllers", name = "gdx-controllers-android", version.ref = "gdxControllers" }
 
 discord = { group = "com.github.MinnDevelopment", name = "java-discord-rpc", version.ref = "discord" }
 

@@ -164,6 +164,7 @@ class GameSettings {
 
     //region 7: Keyboard
     var keyBindings = KeyboardBindings()
+    var controller = ControllerSettings() // controller fork
     //endregion
 
     //region 8: Advanced

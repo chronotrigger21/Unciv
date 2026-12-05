@@ -19,6 +19,8 @@ import com.unciv.models.ruleset.validation.RulesetErrorSeverity
 import com.unciv.models.ruleset.validation.RulesetValidator
 import com.unciv.models.ruleset.validation.UniqueAutoUpdater
 import com.unciv.ui.components.fonts.Fonts
+import com.unciv.ui.components.input.controller.ControllerSupport
+import com.unciv.ui.components.input.controller.GamepadBackend
 import com.unciv.ui.screens.basescreen.BaseScreen
 import com.unciv.utils.Display
 import com.unciv.utils.Log
@@ -96,6 +98,8 @@ internal object DesktopLauncher {
 
         // Setup Desktop font
         Fonts.fontImplementation = DesktopFont()
+
+        ControllerSupport.starter = { GamepadBackend().start() } // controller fork
 
         // Setup Desktop saver-loader
         UncivFiles.saverLoader = if (LinuxX11SaverLoader.isRequired()) LinuxX11SaverLoader() else DesktopSaverLoader()

@@ -17,6 +17,7 @@ import com.unciv.models.ruleset.tile.ResourceType
 import com.unciv.ui.components.extensions.addSeparator
 import com.unciv.ui.components.extensions.toLabel
 import com.unciv.ui.components.extensions.toTextButton
+import com.unciv.ui.components.input.controller.ControllerInput
 import com.unciv.ui.components.input.onClick
 import com.unciv.ui.components.widgets.UncivTextField
 import com.unciv.ui.popups.ToastPopup
@@ -39,6 +40,7 @@ internal class DebugTab(
         addCheckbox("Show settler scores on tiles", DebugUtils::SHOW_SETTLER_SCORES, updateWorld = true)
         addCheckbox("Show tile image locations", DebugUtils::SHOW_TILE_IMAGE_LOCATIONS, updateWorld = true)
         addCheckbox("Show FPS", DebugUtils::SHOW_FPS, updateWorld = true)
+        addCheckbox("Show controller debug overlay", ControllerInput::showDebugOverlay) // controller fork
 
         val curGameInfo = game.gameInfo
         if (curGameInfo != null) {
