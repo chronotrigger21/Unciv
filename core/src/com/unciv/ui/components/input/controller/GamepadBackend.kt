@@ -10,8 +10,9 @@ import com.badlogic.gdx.controllers.Controllers
  *
  *  Created only by the desktop and Android launchers, through [ControllerSupport.starter].
  *
- *  @param extraButtonCodes Platform-specific raw button codes the library's [ControllerMapping] doesn't cover,
- *         e.g. Android's `KEYCODE_BUTTON_SELECT` for the View button.
+ *  @param extraButtonCodes Platform-specific raw button codes, checked before the library's [ControllerMapping]:
+ *         codes the mapping doesn't cover (Android's `KEYCODE_BUTTON_SELECT` for View) or gets wrong for us
+ *         (the mapping calls Android's `KEYCODE_BACK` "back", i.e. View; a handheld's Back key should act as B).
  */
 class GamepadBackend(
     private val extraButtonCodes: Map<Int, PadButton> = emptyMap()
@@ -48,7 +49,13 @@ class GamepadBackend(
         return false
     }
 
-    private fun toPadButton(mapping: ControllerMapping, code: Int): PadButton? = when (code) {
+    private fun toPadButton(mapping: ControllerMapping, code: Int): PadButton? {
+        val extra = extraButtonCodes[code]
+        if (extra != null) return extra
+        return toMappedPadButton(mapping, code)
+    }
+
+    private fun toMappedPadButton(mapping: ControllerMapping, code: Int): PadButton? = when (code) {
         mapping.buttonA -> PadButton.A
         mapping.buttonB -> PadButton.B
         mapping.buttonX -> PadButton.X
@@ -65,7 +72,7 @@ class GamepadBackend(
         mapping.buttonDpadDown -> PadButton.DpadDown
         mapping.buttonDpadLeft -> PadButton.DpadLeft
         mapping.buttonDpadRight -> PadButton.DpadRight
-        else -> extraButtonCodes[code]
+        else -> null
     }
 
     private fun toPadAxis(mapping: ControllerMapping, code: Int): PadAxis? = when {

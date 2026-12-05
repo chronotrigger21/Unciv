@@ -18,6 +18,7 @@ import kotlin.math.roundToInt
 object ControllerOverlay {
     private const val padding = 6f
     private const val alpha = 0.85f
+    private const val fontSize = 14f
 
     private var label: Label? = null
     private val sb = StringBuilder(400)
@@ -49,7 +50,7 @@ object ControllerOverlay {
             bottomHeight = padding
         }
         val newLabel = Label("", style)
-        newLabel.setFontScale(0.8f)
+        newLabel.setFontScale(fontSize / Fonts.ORIGINAL_FONT_SIZE)
         label = newLabel
         return newLabel
     }
