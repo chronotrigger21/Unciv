@@ -10,4 +10,7 @@ class ControllerSettings {
 
     /** Virtual pointer speed multiplier; 1 crosses the screen's short side in a second at full deflection. No UI yet. */
     var pointerSpeed = 1f
+
+    /** How long Start must be held to end the turn (other Next Turn button actions need a plain press); 0 = plain press. */
+    var endTurnHoldSeconds = 0.5f
 }

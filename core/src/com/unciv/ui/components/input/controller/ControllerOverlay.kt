@@ -3,6 +3,7 @@ package com.unciv.ui.components.input.controller
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g2d.Batch
 import com.badlogic.gdx.math.Vector2
+import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.Stage
 import com.badlogic.gdx.scenes.scene2d.ui.Label
 import com.badlogic.gdx.scenes.scene2d.utils.Drawable
@@ -16,7 +17,7 @@ import kotlin.math.roundToInt
  *  The stage's actors are never modified.
  *
  *  - Phase 0: the debug panel (Options > Debug > "Show controller debug overlay").
- *  - Phase 1: the virtual pointer.
+ *  - Phase 1: the virtual pointer, and the hold-to-end-turn progress bar on the Next Turn button.
  *  Later phases add the map reticle and the focus ring here.
  */
 object ControllerOverlay {
@@ -35,17 +36,38 @@ object ControllerOverlay {
     private val sb = StringBuilder(400)
     private val pointerPosition = Vector2()
 
+    private const val holdBarHeight = 6f
+    private const val holdBarInset = 12f
+    private val holdBarBackground = Color(0f, 0f, 0f, 0.6f)
+    private val holdBarFill = Color.GOLD
+    private val holdBarPosition = Vector2()
+
     fun draw(stage: Stage) {
         val showPointer = ControllerInput.isStarted && ControllerInput.pointer.isVisible
         val showDebug = ControllerInput.showDebugOverlay
-        if (!showPointer && !showDebug) return
+        val holdTarget = ControllerInput.holdTarget
+        val showHold = ControllerInput.startHold.isHolding && holdTarget != null && holdTarget.stage === stage
+        if (!showPointer && !showDebug && !showHold) return
 
         val batch = stage.batch
         batch.projectionMatrix = stage.camera.combined
         batch.begin()
         if (showDebug) drawDebugPanel(stage, batch)
+        if (showHold) drawHoldBar(batch, holdTarget, ControllerInput.startHold.progress)
         if (showPointer) drawPointer(stage, batch)
         batch.end()
+    }
+
+    /** A bar filling along the bottom of [target] while Start is held to end the turn. */
+    private fun drawHoldBar(batch: Batch, target: Actor, progress: Float) {
+        target.localToStageCoordinates(holdBarPosition.set(holdBarInset, holdBarInset / 2))
+        val width = target.width - 2 * holdBarInset
+        val dot = ImageGetter.getWhiteDotDrawable()
+        batch.color = holdBarBackground
+        dot.draw(batch, holdBarPosition.x, holdBarPosition.y, width, holdBarHeight)
+        batch.color = holdBarFill
+        dot.draw(batch, holdBarPosition.x, holdBarPosition.y, width * progress, holdBarHeight)
+        batch.color = Color.WHITE
     }
 
     private fun drawDebugPanel(stage: Stage, batch: Batch) {

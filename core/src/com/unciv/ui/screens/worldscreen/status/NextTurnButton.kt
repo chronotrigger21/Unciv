@@ -85,5 +85,6 @@ class NextTurnButton(
         NextTurnAction.entries.first { it.isChoice(worldScreen) }
 
     @Readonly fun isNextUnitAction(): Boolean = nextTurnAction == NextTurnAction.NextUnit
+    @Readonly internal fun isNextTurnAction(): Boolean = nextTurnAction == NextTurnAction.NextTurn // controller fork
 
 }
