@@ -17,6 +17,8 @@ import com.unciv.ui.screens.pickerscreens.PromotionPickerScreen
 import com.unciv.ui.screens.pickerscreens.ReligiousBeliefsPickerScreen
 import com.unciv.ui.screens.pickerscreens.TechButton
 import com.unciv.ui.screens.pickerscreens.TechPickerScreen
+import com.unciv.ui.screens.savescreens.LoadGameScreen
+import com.unciv.ui.screens.savescreens.LoadOrSaveScreen
 
 /**
  *  What geometry alone can't know about a screen or popup. See docs/controller/DESIGN.md, "Focus navigator".
@@ -178,6 +180,21 @@ object FocusHints {
             },
         ),
 
+        // Load / Save: the save list (left) and the column of buttons beside it. Geometry sent Right from the top save to
+        // the fourth button down (a wide centered button sticking out to the left), so the two sides follow
+        // SideNavigation, as on the Diplomacy screen. Start is Load / Save (the PickerScreen hint), its bottom bar too.
+        LoadOrSaveScreen::class.java to FocusHint(
+            neighbor = { context, candidates, from, direction ->
+                val screen = context as LoadOrSaveScreen
+                alongBottomBar(screen, candidates, from, direction)
+                    ?: SaveScreenFocus.neighbor(screen, candidates, from, direction)
+            },
+        ),
+        // Loading: the selection follows the focus through the list, as the keyboard's Up / Down do, so Start loads the
+        // save under the ring. Not when saving: there a selection replaces the name typed for the new save.
+        LoadGameScreen::class.java to FocusHint(
+            selectOnFocus = { context, actor -> SaveScreenFocus.isSave(context as LoadOrSaveScreen, actor) },
+        ),
     ))
 
     fun forContext(context: Any): FocusHint = table.resolve(context.javaClass)
