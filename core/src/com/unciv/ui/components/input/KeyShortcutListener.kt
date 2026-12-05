@@ -44,6 +44,13 @@ import com.unciv.ui.components.input.KeyShortcutDispatcherVeto.DispatcherVetoRes
         return false
     }
 
+    /** Controller fork: run what pressing [binding]'s current key would run (Ctrl combos included, no fake modifiers). */
+    internal fun dispatch(binding: KeyboardBinding): Boolean {
+        val key = KeyboardBindings[binding]
+        if (key == KeyCharAndCode.UNKNOWN) return false
+        return activate(key, dispatcherVetoerCreator() ?: KeyShortcutDispatcherVeto.defaultDispatcherVetoer)
+    }
+
     private fun activate(key: KeyCharAndCode, dispatcherVetoer: DispatcherVetoer): Boolean {
         val shortcutResolver = KeyShortcutDispatcher.Resolver(key)
         val pendingActors = ArrayDeque(actors.toList())
