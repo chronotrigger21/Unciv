@@ -1,0 +1,528 @@
+# Unciv Controller Support — Design Doc
+
+Dec 4, 2026 · Ben Ratkey · revised Dec 4, 2026 after verifying against the source (see [Revision log](#revision-log))
+
+## Summary
+
+This project adds native gamepad support to a personal fork of Unciv, so a full game can be played from the couch on the Odin 2 Mini with only its built-in controls. Getting the code merged upstream is a bonus, not a requirement.
+
+The approach is a hybrid. A virtual mouse pointer makes every screen usable from the first milestone. A Civ-style map cursor and d-pad focus navigation for menus then replace the pointer one screen at a time.
+
+Starting point: Unciv 5.0.5 (tag `5.0.5`, published Dec 4, 2026), libGDX 1.14.2, Kotlin 2.4.20, Gradle 9.4.1. The fork's `controller/main` branch starts at the `5.0.5` tag.
+
+### Goals
+
+- Every action in a normal single-player game can be done with a controller alone.
+- Map play feels like Civ VI on console: a map cursor separate from the camera, A to act on the hex under it, shoulder buttons to cycle units.
+- Menus, pickers and popups are navigable with the d-pad, with a visible focus highlight.
+- Touch, mouse and keyboard behave exactly as before. The controller layer is additive and can be turned off in Options.
+- Controller code lives in its own package with a small number of hooks into existing files, so pulling upstream releases stays cheap.
+
+### Non-goals for now
+
+- Full focus navigation in the map editor, mod manager and multiplayer screens. The virtual pointer covers them.
+- Controller support in the web build. It must still compile and run; the feature is simply off there.
+- Rumble, gyro, analog triggers as anything but buttons, and per-controller button remapping UI.
+- Steam Deck-specific work. Steam Input presents an Xbox-style pad, which the desktop path already handles.
+
+### Definition of done
+
+1. A new game can be started, played for 100+ turns and saved/loaded on the Odin 2 Mini without touching the screen.
+2. Touch play on the same build shows no regressions.
+3. The same build runs on desktop (Windows/Linux) with an Xbox-style controller.
+4. An upstream release can be merged into the fork with small, predictable conflicts.
+
+## Background
+
+Unciv 5.0.5 has no gamepad support and nobody upstream is building it, so a fork is the only route. The good news is that the existing input code is well abstracted and the game is touch-first, which suits a controller.
+
+### State of Unciv input (checked at commit 26e3243, Dec 4, 2026)
+
+- **No gamepad code or dependency** anywhere in the repo. Words like "controller" in class names (MusicController, TutorialController) are unrelated.
+- **Touch and mouse** go through Scene2D gesture listeners and Unciv's own activation system (`onActivation`, `onClick`, `onRightClick`, `onLongPress`).
+- **Keyboard** goes through a strong abstraction: the `KeyboardBinding` enum (about 160 rebindable actions in 11 categories), `KeyShortcutDispatcher`, and `KeyShortcutListener`. Users can rebind keys in Options, but that tab only appears when Android reports a hardware keyboard.
+- **Mods are data only** (JSON rulesets, images, audio, skins). There is no scripting engine, so input code cannot ship as a mod.
+- **Touch-first design.** Very little information hides behind hover. Tooltips only appear when a physical keyboard is detected, so everything is reachable by tapping, which maps cleanly to "focus + A".
+- **Web build.** Version 5.0.0 added a browser build using TeaVM. Controller code must not break it.
+- **Fast-moving codebase.** Releases 5.0.3 (Nov 24), 5.0.4 (Nov 30) and 5.0.5 (Dec 2) landed within ten days. A recent refactor added a `com.unciv.view` layer (`TileView`, `MapUnitView`, `GameView`) that the map code now uses.
+
+### Upstream history
+
+- [Issue #11019](https://github.com/yairm210/Unciv/issues/11019) asked for controller support from a Steam Deck user. The maintainer replied that he has no controller to develop with, and the issue was auto-closed as stale / not planned in May 2024.
+- [Issue #1236](https://github.com/yairm210/Unciv/issues/1236) asked for Android TV support and was closed as not planned in March 2024 after 32 comments. The APK still declares an Android TV launcher (`AndroidTvLauncher`, leanback not required), so the plumbing for TV installs already exists.
+- Recent changelogs credit contributions described as LLM changes, so AI-assisted code does get merged.
+
+### How Civ's console versions handle it
+
+- In Civ VII the map cursor and the camera are separate controls; the cursor sits on a map position, so moving the camera can leave it off-screen, and players complain there is no quick way to bring it back ([CivFanatics thread](https://forums.civfanatics.com/threads/controller-question-is-there-a-way-to-put-the-cursor-on-screen.695271)).
+- When a city and a unit share a hex, the d-pad's up/down cycles which one the cursor is focused on ([Civ VI Console FAQ](https://support.civilization.com/hc/en-us/articles/37661409606547-Civilization-VI-Console-FAQ)).
+- Tooltips have three modes: show after a short delay, toggle with a button, or always show (same FAQ). This is worth copying.
+- Menus use focus navigation, and Firaxis was still shipping cursor and menu focus fixes in Civ VII's Switch updates as late as v1.5.1 in November 2026 ([update notes](https://www.perfectly-nintendo.com/sid-meiers-civilization-vii-switch-all-the-updates)). Expect a long tail of small focus bugs here too.
+
+## Target experience: the control scheme
+
+The controller works in three modes: **Map** (a hex cursor on the world map), **Focus** (a highlight that the d-pad moves between buttons and list items), and **Pointer** (a virtual mouse that works on any screen). The game switches modes on its own; the player rarely thinks about them.
+
+Button names follow Xbox positions: A = bottom face button, B = right, X = left, Y = top. The Odin 2 Mini can swap its face-button labels, but the code reads positions, not printed letters.
+
+### Map mode (world map, no popup open)
+
+| Input | Action | Reuses |
+| --- | --- | --- |
+| Left stick | Move the map cursor; the hex under it is highlighted | `TileLayerOverlay.showHighlight` |
+| Right stick | Pan the camera; the cursor keeps its place on screen | `ZoomableScrollPane.doKeyOrMousePanning` |
+| A | Act on the cursor's hex exactly as a tap would: select unit or city, open a city banner, confirm a "move here" overlay. Pressing again cycles stacked selections | Synthesized tap at the cursor |
+| X | Move or attack with the selected unit immediately (the right-click / long-press move) | Synthesized right-click at the cursor |
+| Y | Jump focus to the unit action bar (Fortify, Sleep, Found City, Build...) | `UnitActionsTable` |
+| B | Deselect, then open the quit / back flow | `KeyboardBinding.DeselectOrQuit` |
+| LB / RB | Previous / next idle unit; the cursor follows | `PrevIdleButton` / `NextIdleButton` |
+| LT / RT | Zoom out / zoom in | `ZoomIn` / `ZoomOut` |
+| D-pad | Leave the map and focus the HUD widget in that direction (top bar, tech/policy buttons, notifications, unit panel) | Focus navigator |
+| Start | Press the Next Turn button, which also routes to "Pick a tech", "Pick construction" and other pending choices | `NextTurnButton` |
+| View / Select | Open the game menu (save, load, Civilopedia, options) | `KeyboardBinding.Menu` |
+| R3 (click right stick) | Center the camera on the cursor; press again to jump to the selected unit | `WorldMapHolder.setCenterPosition` |
+| L3 (click left stick) | Toggle Pointer mode |  |
+
+### Focus mode (HUD, popups, menus and screens)
+
+| Input | Action |
+| --- | --- |
+| D-pad or left stick | Move focus to the nearest focusable widget in that direction; hold to repeat |
+| A | Activate the focused widget (button, list entry, checkbox, dropdown) |
+| X | Secondary action: the widget's right-click / long-press handler, if it has one |
+| Y | Show the focused widget's tooltip or description |
+| B | Back: close the popup or screen, or return to the map from the HUD |
+| LB / RB | Previous / next tab, category or city (TabbedPager, Civilopedia, Empire Overview, City screen) |
+| LT / RT | Scroll the focused list a page up / down |
+| Right stick | Scroll the scroll pane that holds the focus |
+| Start | Press the screen's primary confirm button (for example "Pick" on picker screens) |
+| L3 | Toggle Pointer mode |
+
+### Pointer mode (fallback for any screen)
+
+| Input | Action |
+| --- | --- |
+| Left stick | Move the on-screen pointer (speed scales with how far the stick is pushed) |
+| A | Left click; hold A and move to drag |
+| X | Right click (long press on Android) |
+| B | Back (sends Escape / Android Back) |
+| Right stick | Scroll wheel |
+| LT / RT | Zoom out / in when over the map |
+| L3 | Return to Map or Focus mode |
+
+### Behavior rules
+
+1. **The cursor never leaves the screen.** Panning with the right stick carries the cursor along, and moving the cursor near an edge scrolls the camera. This avoids the Civ VII complaint about losing the cursor.
+2. **Popups grab focus.** When a popup opens, focus moves to its default button (the one bound to `Confirm`, else the first button). When it closes, focus returns to where it was.
+3. **New screens grab focus** on a sensible first widget (the screen's primary button or the first list entry). Popping a screen restores the previous screen's focus.
+4. **Screens without focus support fall back to Pointer mode automatically**, with the pointer starting in the screen's center.
+5. **Touch, mouse and keyboard always work.** Touching the screen or moving the mouse hides the focus highlight and the pointer until the controller is used again.
+6. **Turn end is never accidental.** Start only ends the turn when the Next Turn button itself says "Next turn"; otherwise it performs the pending action shown on the button.
+7. **Every timing and speed is a setting:** stick deadzone (default 0.25), cursor and pointer speed, repeat delay (default 350 ms) and repeat rate (default 90 ms).
+
+## Architecture
+
+Input flows one way, from the pad down to input paths Unciv already has; the controller code never calls game logic itself.
+
+```text
+ gdx-controllers ──> GamepadBackend ──> PadEvent queue ──> ControllerInput.tick()  (GL thread, from UncivStage.act)
+ (Jamepad/SDL on        (only file that                          │
+  desktop, Android      imports the lib)                         ▼
+  input listeners)                                         ModeController ── picks ──┐
+                                                                                     │
+          ┌───────────────────────────┬──────────────────────────┬───────────────────┘
+          ▼                           ▼                          ▼
+      Map mode                   Focus mode                 Pointer mode
+   (MapCursor)               (FocusNavigator)             (VirtualPointer)
+          │                           │                          │
+          ├── synthesized touches ────┼── Actor.activate() ──────┤
+          └── KeyShortcutListener.dispatch(binding) ─────────────┘
+                                      │
+                                      ▼
+          Gdx.input.inputProcessor (= the screen's UncivStage, or null while InputDisabling is active)
+
+ ControllerOverlay.draw(stage) runs after UncivStage.draw(): debug panel, pointer, map reticle, focus ring.
+```
+
+Map mode taps the hovered hex with synthesized touches and fires bindings for zoom and unit cycling. Focus mode prefers `Actor.activate` and falls back to a synthesized tap. Pointer mode only sends synthesized touches. A separate `ControllerOverlay`, drawn right after the stage in `UncivStage.draw()`, shows the pointer, the map reticle and the focus ring.
+
+## Codebase map
+
+About a dozen existing files need small hooks; everything else is new code in a new package, `com.unciv.ui.components.input.controller`. Placing it inside the core module matters: Kotlin `internal` members (like `Actor.activate`) are visible to any code in the same module.
+
+Paths are relative to the repo root and were checked at commit 26e3243.
+
+### Build and platform
+
+| Area | Path | What we use | Change needed |
+| --- | --- | --- | --- |
+| Version catalog | `gradle/libs.versions.toml` | libGDX 1.14.2, Kotlin 2.4.20 | Add `gdx-controllers` version and the core, desktop and android artifacts |
+| Module dependencies | `build.gradle.kts` (root) | `project(":core")`, `project(":desktop")`, `project(":android")` blocks | Core gets `gdx-controllers-core`; desktop gets `-desktop`; android gets `-android`. Web gets nothing |
+| Android app config | `android/build.gradle.kts`, `buildSrc/src/main/kotlin/BuildConfig.kt` | `applicationId = BuildConfig.identifier` (`com.unciv.app`), debug keystore checked in | Add a `couch` build type with `applicationIdSuffix` so the fork installs beside the store version |
+| Desktop launcher | `desktop/src/com/unciv/app/desktop/DesktopLauncher.kt` | Sets platform singletons (`Display.platform`, `Fonts.fontImplementation`) before start | One line: mark controllers as supported on this platform |
+| Android launcher | `android/src/com/unciv/app/AndroidLauncher.kt` | Same pattern | Same one line; the Android starter also sets `AndroidControllers.ignoreNoGamepadButtons = false` (see Plumbing) |
+| Game root | `core/src/com/unciv/UncivGame.kt` | `create()` (can run again on GL context loss), screen stack, `setScreen` sets `Gdx.input.inputProcessor = newScreen.stage` | One line in `create()`, right after settings load, to start the controller layer when supported |
+| Web build | `web/` (TeaVM via gdx-teavm) | Must keep compiling | No change; never reference controller classes from code the web launcher reaches |
+
+### Input plumbing
+
+| Area | Path | What we use | Change needed |
+| --- | --- | --- | --- |
+| Stage | `core/src/com/unciv/ui/screens/basescreen/UncivStage.kt` | `draw()` already calls a debug overlay after drawing; `touchDown`/`keyDown` overrides; `VirtualMouseButtonKeys` precedent | Draw the controller overlay (pointer, focus ring) after `super.draw()`, same pattern as `mouseOverDebugImpl` |
+| Screen base | `core/src/com/unciv/ui/screens/basescreen/BaseScreen.kt` | `stage`, `globalShortcuts`, `render()` | None expected |
+| Input disabling | `core/src/com/unciv/ui/components/InputDisabling.kt` | Nulls `Gdx.input.inputProcessor` during loads to avoid Android ANRs | None; controller events must go through `Gdx.input.inputProcessor` so they are dropped while it is null |
+| Key bindings | `core/src/com/unciv/ui/components/input/KeyboardBinding.kt`, `KeyboardBindings.kt` | \~160 actions; `KeyboardBindings[binding]` gives the user's current key | None |
+| Shortcut dispatch | `core/src/com/unciv/ui/components/input/KeyShortcutListener.kt` | Walks the stage and fires every action bound to a key; installed on every `BaseScreen` stage by `Stage.installShortcutDispatcher` | Add `internal fun dispatch(binding)` that calls the private `activate(KeyboardBindings[binding], vetoer)` with the listener's own vetoer, so a controller button can fire any binding (including Ctrl-combos) without faking modifier keys. The controller finds the listener with `stage.listeners.filterIsInstance<KeyShortcutListener>()`, so no other hook is needed. Note `KeyShortcutDispatcher.Resolver` matches on the binding's *current key*, so `dispatch` behaves exactly like pressing that key, including user rebinding (an unbound action can't be fired this way) |
+| Activation | `core/src/com/unciv/ui/components/input/ActivationExtensions.kt`, `ActorAttachments.kt`, `ActivationTypes.kt` | `internal fun Actor.activate(type)`; `ActorAttachments.getOrNull(actor)?.activationActions` tells whether an actor is clickable | None; these are the focus navigator's main tools |
+| Gesture listener | `core/src/com/unciv/ui/components/input/ActivationListener.kt` (`UncivActorGestureListener`) | Tap, long-press and right-click detection | None; synthesized touches flow through it |
+| Popups | `core/src/com/unciv/ui/popups/Popup.kt` | `BaseScreen.activePopup`, `BaseScreen.popups`, `close()` shows the next queued popup | None |
+
+### World screen
+
+| Area | Path | What we use | Change needed |
+| --- | --- | --- | --- |
+| World screen | `core/src/com/unciv/ui/screens/worldscreen/WorldScreen.kt` | `internal` widgets: `mapHolder`, `topBar`, `techPolicyAndDiplomacy`, `unitActionsTable`, `bottomUnitTable`, `battleTable`, `minimapWrapper`, `bottomTileInfoTable`, `notificationsScroll`, `nextTurnButton`, `statusButtons` | None |
+| Map holder | `core/src/com/unciv/ui/screens/worldscreen/worldmap/WorldMapHolder.kt` | `tileGroups: HashMap<TileView, WorldTileGroup>`, `selectedTile`, `onTileClicked(TileView)`, `setCenterPosition(HexCoord)`, `addActorToTileGroupMap(actor)`; tap listener already handles tiles and city banners | Add `internal fun tileGroupAt(stageX, stageY)` because `tileGroupMap` is private |
+| Pan and zoom | `core/src/com/unciv/ui/components/widgets/ZoomableScrollPane.kt` | `zoomIn()`, `zoomOut()`, `doKeyOrMousePanning(dx, dy)`, `scrollTo(x, y)`, `getViewport(rect)`, `continuousScrollingX` (world wrap) | None |
+| Tile overlay | `core/src/com/unciv/ui/components/tilegroups/layers/TileLayerOverlay.kt` | `showHighlight(color, alpha)`, `showCrosshair()` | None; the cursor draws its own hex outline so it never fights the selection highlight |
+| Hex math | `core/src/com/unciv/logic/map/HexMath.kt`, `TileMap.kt` | `world2HexCoords`, `hex2WorldCoords`, `getClockPositionNeighborTile` | None |
+| View layer | `core/src/com/unciv/view/TileView.kt`, `TileMapView.kt` | `position()`, `getNeighbors()`, `getTile(HexCoord)` | None |
+| Unit actions | `core/src/com/unciv/ui/screens/worldscreen/unit/actions/UnitActionsTable.kt` | Buttons built with `onActivation` plus a binding; paging via `ShowAdditionalActions` / `HideAdditionalActions` | None |
+| Unit panel | `core/src/com/unciv/ui/screens/worldscreen/unit/UnitTable.kt` | `selectedUnits`, previous/next idle unit buttons | None |
+| Next turn | `core/src/com/unciv/ui/screens/worldscreen/status/NextTurnButton.kt`, `NextTurnAction.kt` | One button whose action becomes PickTech, PickConstruction, PickPolicy, NextUnit, NextTurn and so on | None |
+
+### Other screens and settings
+
+| Area | Path | What we use | Change needed |
+| --- | --- | --- | --- |
+| Picker screens | `core/src/com/unciv/ui/screens/pickerscreens/PickerScreen.kt`, `PickerPane.kt` | `rightSideButton` (confirm), `closeButton`, `scrollPane`; about 18 screens extend it (tech, policy, promotion, religion, great person...) | Optional: a default focus target per screen |
+| Tabs | `core/src/com/unciv/ui/components/widgets/TabbedPager.kt` | Options, Empire Overview and others | LB/RB support through a small adapter |
+| Existing arrow-key navigation | `CivilopediaScreen.kt`, `savescreens/VerticalFileListScrollPane.kt`, `CityScreen` bindings | Already navigable by arrow keys | Reuse by firing their bindings |
+| Settings | `core/src/com/unciv/models/metadata/GameSettings.kt` | Plain serialized fields (`var keyBindings = KeyboardBindings()`) | Add `var controller = ControllerSettings()` |
+| Options UI | `core/src/com/unciv/ui/popups/options/OptionsPopupPages.kt` | One enum entry per tab | Add a Controller tab (Phase 5) |
+| Debug options | `core/src/com/unciv/ui/popups/options/DebugTab.kt` | `addCheckbox(label, property)`; debug labels are not in the translation template | One line: "Show controller debug overlay" checkbox (Phase 0) |
+| UI test harness | `tests/src/com/unciv/dev/FasterUIDevelopment.kt` | Shows one widget in isolation | Add testers for the focus navigator |
+
+## Component designs
+
+Eight components make up the system. Only one of them, the gamepad backend, imports the gdx-controllers library; everything else uses the project's own small types, which keeps the web build safe and makes the logic unit-testable.
+
+### New package layout
+
+All new code goes in `core/src/com/unciv/ui/components/input/controller/` unless noted:
+
+| File | Responsibility |
+| --- | --- |
+| `ControllerSupport.kt` | Platform switch: a nullable `starter` lambda the desktop and Android launchers set |
+| `PadTypes.kt` | `PadButton`, `PadAxis`, `PadEvent`, `PadState` (our own types, no library imports) |
+| `StickMath.kt` | Pure functions: radial deadzone, response curve, trigger hysteresis (unit-tested) |
+| `GamepadBackend.kt` | The only file importing `com.badlogic.gdx.controllers.*`; turns library callbacks into `PadEvent`s |
+| `ControllerInput.kt` | Singleton: event queue, per-frame `tick()`, active-device tracking, routing to the current mode |
+| `NavAction.kt`, `ControllerLayout.kt` | Abstract actions and the button-to-action tables per mode |
+| `ModeController.kt` | Works out the current context (screen + popup), picks the mode, remembers focus per context |
+| `VirtualPointer.kt` | Pointer mode |
+| `MapCursor.kt` | Map mode |
+| `FocusNavigator.kt`, `FocusCandidates.kt`, `SpatialScoring.kt`, `FocusHints.kt` | Focus mode |
+| `ControllerOverlay.kt` | Draws the debug panel (Phase 0), pointer, map reticle and focus ring after the stage draws |
+| `models/metadata/ControllerSettings.kt` | Persisted settings |
+| `ui/popups/options/ControllerTab.kt` | Options tab |
+
+### 1. Plumbing and platform isolation
+
+- **Dependencies.** `com.badlogicgames.gdx-controllers` **2.2.4** (June 2025, the newest release; verified on Maven Central). Its POMs only ask for gdx 1.9.11+ at runtime, so libGDX 1.14.2 wins resolution. Core gets `gdx-controllers-core`, desktop gets `gdx-controllers-desktop` (brings SDL natives through Jamepad 2.26.5.0), Android gets `gdx-controllers-android` (AAR minSdk 16, below Unciv's 21). The web module declares nothing; it only sees `gdx-controllers-core` transitively through `:core`, and TeaVM only compiles classes reachable from the web launcher.
+- **Starting it.** `ControllerSupport.starter` defaults to `null`. `DesktopLauncher` and `AndroidLauncher` set it to `{ ControllerInput.start(GamepadBackend()) }`, the same way they already set `Display.platform`. `UncivGame.create()` calls `ControllerSupport.starter?.invoke()` once the settings are loaded. Nothing the web launcher reaches ever names `GamepadBackend`, so TeaVM never compiles the library.
+- **Threading.** Both backends already deliver callbacks on the GL thread: the Android backend queues `onKey`/`onGenericMotion` input and replays it from a self-reposting `Gdx.app.postRunnable`, and Jamepad is polled from a posted runnable too. The backend still only pushes `PadEvent`s into a small synchronized queue, and `ControllerInput.tick()` drains it once per frame, which keeps event handling in a predictable place relative to the frame. The tick is called from `UncivStage.act()`, one line next to the existing code.
+- **Analog input.** Both backends emit `axisMoved` on change, so `PadState` keeps the last value per axis and the modes read it every tick. A radial deadzone (default 0.25) is applied to each stick as a 2D vector, rescaled so output starts at 0 just outside the deadzone, then a squared response curve for fine control near the center (`StickMath.kt`, unit-tested).
+- **Mapping.** Use `controller.mapping` (`buttonA`, `buttonB`, `buttonDpadUp`, `axisLeftX` ...). Verified backend quirks:
+  - **Desktop (Jamepad/SDL):** `buttonL2`/`buttonR2` are `UNDEFINED`; the triggers are axes 4 and 5 (`TRIGGERLEFT`, `TRIGGERRIGHT`). The backend turns them into LT/RT presses at 0.5, releasing below 0.35 (hysteresis).
+  - **Android:** button codes are Android key codes. A hat-switch d-pad (`AXIS_HAT_X/Y`) is converted to `KEYCODE_DPAD_*` button events, and analog triggers to `KEYCODE_BUTTON_L2/R2` presses, by the library. Stick axes are reordered so 0-3 are LX, LY, RX (`AXIS_Z`), RY (`AXIS_RZ`). The mapping's `buttonBack` is `KEYCODE_BACK`, but most pads send `KEYCODE_BUTTON_SELECT` for View/Select, so the backend also maps that raw code. The Phase 0 debug overlay shows raw codes so the Odin's real values can be checked.
+- **Hot-plug.** Handle connect and disconnect; the controller that sent the most recent input is the active one.
+- **Respect `InputDisabling`.** Every synthesized event is sent to `Gdx.input.inputProcessor`, never straight to a stage. During loading that processor is `null`, so controller input is dropped exactly like touch input. `VirtualMouseButtonKeys` already follows this pattern.
+- **Android double events.** gdx-controllers registers as a key listener on `AndroidInput`, which runs before libGDX's own key handling, and consumes the gamepad key events it handles. With its default `AndroidControllers.ignoreNoGamepadButtons = true` it **ignores d-pad key codes** (`KeyEvent.isGamepadButton` is false for them), so a d-pad that sends `KEYCODE_DPAD_*` keys would reach Unciv as arrow keys and pan the map. The Android starter therefore sets `ignoreNoGamepadButtons = false`, so every key from a registered gamepad device is consumed by the library. Side effect to check in Phase 0: a `KEYCODE_BACK` coming *from the gamepad device* is consumed too (Unciv catches Back), so until Phase 1 maps B and View, Back on the pad may do nothing. Keyboard and touch are unaffected. The `UncivStage.keyDown` filter remains the fallback if the Odin still shows doubles.
+- **Off switch.** `ControllerSettings.enabled` is read once at startup: when off, the backend is never started, so the library never consumes a single event and behavior is exactly upstream. Changing it needs a restart.
+- **Re-creation.** `UncivGame.create()` can run again after Android recreates the GL context. gdx-controllers keeps one manager per `Application`, so `ControllerInput.start` remembers which `Gdx.app` it registered with and only re-registers when that changes.
+
+### 2. Nav actions and layouts
+
+- `PadButton` lists physical inputs (A, B, X, Y, LB, RB, LT, RT, View, Start, L3, R3, D-pad directions). `NavAction` lists intents: Up, Down, Left, Right, Confirm, Cancel, Secondary, Info, PrevTab, NextTab, PageUp, PageDown, Primary, Menu, TogglePointer, Recenter, PrevUnit, NextUnit, ZoomIn, ZoomOut, UnitActions, MoveHere.
+- `ControllerLayout` holds one `Map<PadButton, NavAction>` per mode, matching the tables in "Target experience". Keep it data, so rebinding can be added later without touching logic.
+- **Binding bridge.** Many actions already exist as `KeyboardBinding`s: `NextIdleButton`, `PrevIdleButton`, `ZoomIn`, `ZoomOut`, `Menu`, `DeselectOrQuit`, `NextTurn`. Fire them through the new `KeyShortcutListener.dispatch(binding)` hook. This respects the player's key rebinding, popups' shortcut vetoes and every screen's own shortcuts, with no duplicated game logic.
+- **Repeat.** A held direction repeats after 350 ms, then every 90 ms. In Focus mode the left stick acts as a d-pad, with a 0.5 threshold and a little hysteresis so it doesn't flicker.
+
+### 3. Mode controller (the "mode stack")
+
+The mode controller derives its state from the game every frame instead of keeping a stack that every popup and screen would have to update. That needs no hooks in screens and can't fall out of sync.
+
+1. Each tick, read the context: `UncivGame.Current.screen` and that screen's `activePopup`.
+2. If the context changed, save the outgoing context's focus (focused actor, map cursor position) in a memory keyed by the screen and popup instances, held weakly so disposed screens don't leak.
+3. Enter the new context: restore its saved focus if it has one, otherwise choose a default (see Focus navigator).
+4. Pick the mode:
+   - World screen with no popup: Map mode, unless the player has moved into the HUD.
+   - Any popup: Focus mode, with candidates limited to that popup. This mirrors how `KeyShortcutDispatcherVeto.createPopupBasedDispatcherVetoer` limits keyboard shortcuts to the popup.
+   - Any other screen: Focus mode if the screen has focusable widgets and is not on the "pointer only" list (map editor at first), otherwise Pointer mode.
+   - L3 forces Pointer mode until the context changes or L3 is pressed again.
+5. **Device arbitration.** Real touch or mouse input hides the focus ring and pointer until the controller is used again. Synthesized events set `ControllerInput.isSynthesizing = true` while they run, so `UncivStage` can tell them apart from real ones.
+
+### 4. Virtual pointer (Pointer mode)
+
+- Position is kept in screen pixels with y pointing down, matching `InputProcessor`.
+- Left stick sets velocity (speed setting x stick deflection squared x delta time), clamped to the screen. Speed scales with screen density so it feels the same on the Odin and a desktop monitor.
+- A: `touchDown(x, y, 0, Buttons.LEFT)` on press and `touchUp` on release; moving while A is held sends `touchDragged`, so dragging a slider or panning the map works.
+- X: the same with `Buttons.RIGHT`. Unciv's activation system treats right-click and long-press as equivalent, and the map's tap handler moves the selected unit on button 1.
+- Pointer movement also sends `mouseMoved`, so hover effects and desktop tooltips behave normally.
+- Right stick sends throttled `scrolled(0, amount)` events: zoom on the map, scroll in lists.
+- Drawn by `ControllerOverlay` in stage coordinates. Start with an existing circle image from `ImageGetter`; a proper arrow PNG can be added under `android/Images` later (images are packed into the atlas at build time).
+
+### 5. Map cursor (Map mode)
+
+- **State.** The cursor is a point in stage coordinates over the map holder. The hex under it comes from the new `WorldMapHolder.tileGroupAt(stageX, stageY)`.
+- **Movement.** The left stick moves the cursor at a speed that scales with zoom, so it crosses roughly the same number of hexes per second at any zoom. Inside the outer 20% of the map view, extra movement scrolls the camera with `doKeyOrMousePanning` instead, like edge scrolling in an RTS.
+- **Camera.** The right stick pans with `doKeyOrMousePanning`; the cursor keeps its screen position, so its hex changes. Jumps (LB/RB, R3) center the camera with `setCenterPosition(hex, selectUnit = false)` and then put the cursor on that hex.
+- **Highlight.** The cursor adds its own hex outline actor to the tile map with `addActorToTileGroupMap` and moves it to the hovered tile group every frame. It uses a distinct tint (gold) and never touches `TileLayerOverlay`, so it can't clash with the selection highlight or the blink animation.
+- **A and X.** Hit-test at the cursor. If the hit is a plain tile (or nothing), send the synthesized tap to the center of the hovered hex so A always acts on the highlighted hex. If the hit is anything else (a city banner, a unit flag, a "move here" overlay button), tap the exact cursor point so that actor gets it. This one rule reuses every existing tap path with no game logic in the controller code.
+- **Y.** Switch to Focus mode with candidates limited to `unitActionsTable`, focusing its first button. B returns to the map with the cursor where it was.
+- **D-pad.** Leaves the map: focus jumps to the nearest HUD widget in that direction, measured from the cursor's screen position. An optional setting can instead make the d-pad step the cursor one hex. Unciv's hex neighbors sit at the 12, 2, 4, 6, 8 and 10 o'clock positions, so up and down are clean, while left and right alternate between the two side neighbors (`TileMap.getClockPositionNeighborTile`).
+- **Later polish.** Hovering a hex for about 300 ms could refresh the tile info panel without changing the selection. With a unit selected, a hover could preview the path and turn count.
+
+### 6. Focus navigator (Focus mode)
+
+**Finding focusable widgets.** Walk the candidate root (the active popup, the screen's stage minus the map, or a restricted container such as the unit action bar). An actor qualifies when:
+
+- it and all its ancestors are visible, it is touchable, not disabled (`Disableable.isDisabled`), has a size, and isn't completely clipped by a scroll pane or the screen; and
+- it has Unciv activation actions (`ActorAttachments.getOrNull(actor)?.activationActions` is not empty), or is a Scene2D `Button` (including `TextButton`, `ImageButton`, `CheckBox`), `SelectBox`, `Slider` / `UncivSlider` or `TextField`, or has been explicitly marked focusable through `FocusHints`.
+
+When a `Button` qualifies, its children are skipped so focus lands on the button, not on its label. Recompute the list on each navigation input and at most every 250 ms otherwise.
+
+**Choosing the next widget** for direction D (in `SpatialScoring.kt`, pure functions with no GL so they can be unit-tested):
+
+1. For every candidate, measure from the edge of the current widget's rectangle to the nearest edge of the candidate's rectangle, in stage coordinates.
+2. Keep candidates that lie in direction D within a 60 degree cone. If none qualify, widen the cone to 90 degrees.
+3. Score each one as distance along D plus twice the sideways offset, with a bonus when the two rectangles overlap across D (same row or column).
+4. Take the lowest score. If there is none and the focus sits inside a scroll pane, scroll one page and try again. Never wrap around.
+
+Android's `FocusFinder` and browsers' spatial navigation work this way. The `ControllerMenuStage` class in the gdx-controllerutils library is libGDX prior art worth reading before writing this ([wiki](https://github.com/MrStahlfelge/gdx-controllerutils/wiki/Button-operable-Scene2d)). Unciv uses its own `UncivStage`, so port ideas rather than swapping the stage class.
+
+**Activating (A).**
+
+- An actor with Unciv activation actions: call `actor.activate(ActivationTypes.Tap)`.
+- Any other `Button`: synthesize a tap at its center, which fires its `ClickListener` or `ChangeListener` (checkboxes toggle, `onChange` handlers run).
+- `SelectBox`: tap to open it; focus then moves into the dropdown list, where up/down change the choice, A confirms and B cancels.
+- `Slider`: left/right change the value by one step; focus stays on the slider.
+- `TextField`: give it keyboard focus and call `Gdx.input.setOnscreenKeyboardVisible(true)`; B ends editing.
+- X calls `actor.activate(ActivationTypes.RightClick)`, which Unciv treats the same as a long press.
+
+**Drawing and scrolling.** The overlay draws a 2-3 px gold rounded outline around the focused actor's stage bounds, with a gentle pulse; the actor itself is never modified. When focus moves, find the nearest `ScrollPane` ancestor and call `scrollTo` with the actor's bounds in the pane's content coordinates.
+
+**Hints for awkward screens** (`FocusHints.kt`):
+
+- a default focus target per screen or popup class (a picker screen's first list entry; a popup's `Confirm`-bound button);
+- explicit neighbors for the few layouts where geometry guesses wrong;
+- LB/RB handlers per container type: `TabbedPager` pages, Civilopedia categories, Empire Overview categories, and `PreviousCity` / `NextCity` on the city screen;
+- Y shows the focused actor's `UncivTooltip` when it has one; picker screens already show a description when an entry is selected.
+
+### 7. On-screen prompts (later)
+
+Small glyphs (A, Start, View) beside key buttons such as Next Turn and the menu, shown only while the controller is the active device. They need a handful of new PNGs added to the image atlas.
+
+### 8. Settings
+
+`ControllerSettings`, stored inside `GameSettings` as `var controller = ControllerSettings()`:
+
+| Setting | Default |
+| --- | --- |
+| Enabled | true |
+| Stick deadzone | 0.25 |
+| Map cursor speed | medium |
+| Pointer speed | medium |
+| Repeat delay / rate | 350 ms / 90 ms |
+| Invert vertical axes | off |
+| Use Pointer mode on screens without focus support | on |
+| Swap A/B (Nintendo-style confirm) | off |
+| Show button prompts | on |
+
+A new **Controller** options tab shows these, plus the name of the detected controller and a small test area that lights up each button as it's pressed.
+
+## Roadmap
+
+Six phases, each ending in a build you can play. Phase 1 makes the game controller-playable (clumsily); Phases 2-4 make it feel like console Civ; Phase 5 is polish. Run each phase as its own Claude Code session, or several, on its own git branch.
+
+Time guesses are for a relaxed side-project pace and are rough.
+
+1. **Phase 0 - Foundation and spike** (about a weekend)
+   - Deliverables: fork and `couch` Android build type; gdx-controllers dependencies; `ControllerSupport`, `PadTypes`, `StickMath`, `GamepadBackend`, `ControllerInput` with the tick hook in `UncivStage.act()`; a debug overlay (toggled from the Debug options page) that shows the controller name, the last button with its raw code, held buttons and live stick values; `ControllerSettings` with just `enabled`.
+   - Done when: every button and both sticks show correctly on the Odin 2 Mini (and on desktop with an Xbox-style pad, if a desktop is available); disconnecting and reconnecting works; no d-pad press also pans the map (or the filter is in place); `ugradle tests:test` passes; `ugradle -Pweb :web:compileKotlin` still compiles (only needed if you aim for upstream).
+2. **Phase 1 - Virtual pointer everywhere** (about a weekend)
+   - Deliverables: `VirtualPointer` and its overlay drawing; A/X/B, scrolling and zoom; the `KeyShortcutListener.dispatch(binding)` hook; Start fires `NextTurn`, View fires `Menu`, LB/RB fire `PrevIdleButton` / `NextIdleButton`, LT/RT fire `ZoomOut` / `ZoomIn`; touch and mouse hide the pointer.
+   - Done when: you can start a game and play 20 turns on the Odin using only the controller, however clumsily; touch play is unchanged.
+3. **Phase 2 - Map cursor** (1-2 weekends)
+   - Deliverables: `MapCursor` with highlight, edge scrolling, right-stick panning, the A/X tap rule, R3 recentering, LB/RB moving the cursor with the camera; `WorldMapHolder.tileGroupAt`; a first, simple `FocusNavigator` limited to the unit action bar for Y; a minimal `ModeController` (map when no popup, Pointer mode for everything else).
+   - Done when: moving, attacking, founding a city, building improvements, swapping stacked units and opening a city through its banner all work without Pointer mode; the cursor never leaves the screen.
+4. **Phase 3 - Focus core and popups** (2-3 weekends)
+   - Deliverables: `FocusCandidates`, `SpatialScoring` with unit tests, the full `FocusNavigator` with focus ring and scroll-into-view; the full `ModeController` with focus memory; popup default focus; `SelectBox`, `Slider`, `CheckBox` and `TextField` handling.
+   - Done when: every popup that shows up in ordinary play (alerts, diplomacy and trade offers, confirm dialogs, unit upgrade menu, Next Turn menu, the game menu) works by d-pad alone, and closing one returns focus to where it was.
+5. **Phase 4 - HUD and main screens** (several weekends, one or two screens per session)
+   - Deliverables: d-pad from the map into the HUD; default focus and hints for, in priority order: Tech tree, Policies, City screen, Promotions, Great Person and religion pickers, Diplomacy, Empire Overview, Civilopedia, Save/Load, Options, New Game, Main Menu.
+   - Done when: the Definition of done in the Summary is met, with Pointer mode needed only for rare screens.
+6. **Phase 5 - Polish** (ongoing)
+   - Button prompts, the Controller options tab with its test area, Y tooltips, hover tile info, movement path preview, the A/B swap, and optional rebinding.
+
+If you want an early taste of the hard part, do one screen of Phase 4 (the Tech tree) straight after Phase 3. It's the most graph-like screen and will show quickly whether the spatial scoring needs hints.
+
+## Dev environment and workflow
+
+Claude Code works on **masamune** (the headless home server): it edits, compiles, runs unit tests and builds both the Android APK and a desktop JAR there. masamune has no display and no controller, so all hands-on testing happens on the Odin 2 Mini (primary) and optionally on a desktop PC with an Xbox-style pad.
+
+### masamune toolchain (set up Dec 4, 2026; nothing needs root)
+
+| Piece | Where |
+| --- | --- |
+| Fork / clone | `github.com/chronotrigger21/Unciv` → `~/projects/unciv`; remotes `origin` (fork) and `upstream` (yairm210, partial clone `--filter=blob:none`) |
+| JDK 21 (Temurin) | `~/.local/share/jdk/current` |
+| Android SDK (platform 37, build-tools 37, platform-tools/adb) | `~/.local/share/android-sdk`; `local.properties` (git-ignored) points there |
+| Gradle wrapper | `~/.local/bin/ugradle <tasks>`: runs `./gradlew --no-daemon` in its own systemd scope capped at 6 GB, outside the Claude Code cgroup, and supplies a user-space `libfontconfig` so the font-dependent unit tests pass headless |
+| Gradle limits | `~/.gradle/gradle.properties`: Gradle 3 GB heap, Kotlin daemon 2 GB, 4 workers |
+
+Timings on masamune (i5-8400T): `core` + `desktop` compile about 3 min cold, the full test suite (1,038 tests) about 1 min after that.
+
+### The test loop on the Odin 2 Mini (wireless adb from masamune)
+
+The Odin runs Android 13, which has **Wireless debugging**, so masamune can install builds straight onto it with no USB cable and no Android Studio:
+
+1. One-time, on the Odin: Settings → Developer options → turn on **Wireless debugging**, tap it, then **Pair device with pairing code**. Note the IP:port and six-digit code shown.
+2. On masamune: `adb pair <ip>:<pair-port> <code>`, then `adb connect <ip>:<port>` (the port on the main Wireless debugging screen, which differs from the pairing port). After a reboot of the Odin only the `adb connect` step is needed; the port changes each time Wireless debugging is toggled.
+3. Claude Code then runs `ugradle android:assembleCouch`, `adb install -r android/build/outputs/apk/couch/Unciv-couch.apk` and reads `adb logcat` while you play.
+
+If the Odin's controller settings offer a style choice, pick Xbox, and turn off any on-screen key-mapping overlay for Unciv.
+
+### Testing on a desktop PC (optional)
+
+`ugradle desktop:dist` builds a runnable fat JAR (`desktop/build/libs/Unciv.jar`). Copy it to any Windows/Linux PC with Java 21 and an Xbox-style pad, and run `java -jar Unciv.jar` from an empty folder (it creates its saves and settings next to it).
+
+- Any Xbox-style pad over USB or Bluetooth works through SDL.
+- **Steam gotcha:** while Steam is running, its desktop controller configuration can turn the pad into mouse and keyboard input, which doubles every press. Close Steam or switch that configuration off while testing.
+- Logs: `Log.debug` output appears in the console. On Android use `adb logcat` filtered to Unciv's tag. The `-DonlyLog=` and `-DnoLog=` VM options are documented in `core/src/com/unciv/utils/Log.kt`.
+- Scene2D debug options on the Debug options page draw actor bounds, which helps when tuning focus.
+- `FasterUIDevelopment` (main class `com.unciv.dev.FasterUIDevelopment` in the tests module) shows one widget in isolation; useful later for the focus navigator if you have a desktop with a display.
+
+### A side-by-side Android build
+
+Locally built APKs are debug-signed and cannot replace or update the store version, so the fork has its own `couch` build type (`android/build.gradle.kts`): based on release (debuggable Android apps run noticeably slower), `applicationIdSuffix = ".couch"`, debug-signed with the checked-in keystore, and its launcher name overridden to **"Unciv Couch"** through `android/res-couch/values/strings.xml`.
+
+- Build with `ugradle android:assembleCouch`; the APK lands under `android/build/outputs/apk/couch/`. The existing `copyAndroidNatives` task hooks any task with "assemble" in its name, so natives are included.
+- The fork keeps its own saves and settings. To continue a game, save it to a custom location in the store version and load it from there in the fork.
+- No content provider or other package-bound IDs in `AndroidManifest.xml` would clash between the two installs (checked).
+
+### Branches and staying current
+
+- `master` on the fork mirrors upstream and is never committed to.
+- `controller/main` is the long-lived branch, started at tag `5.0.5`; each phase gets a branch off it (`controller/phase-0`, ...), merged back when its "done when" list passes.
+- When upstream ships a release you want, merge the tag: `git fetch upstream --tags && git merge <tag>`. Then `ugradle tests:test`, a few turns on the Odin, and a fresh couch APK.
+- Conflicts should only touch the hook lines listed in `docs/controller/HOOKS.md`. If a merge touches more than that, a hook has grown too big; move the logic back into the controller package.
+- Upstream releases often (three in the ten days to Dec 4, 2026), so merge at release tags rather than chasing `master`.
+
+## Claude Code kickoff kit
+
+Done on Dec 4, 2026: the fork exists, this doc lives at `docs/controller/DESIGN.md`, `CLAUDE.md` is at the repo root, hooks are tracked in `docs/controller/HOOKS.md`, and Phase 0 was implemented on `controller/phase-0`. Start each later session with the phase prompt below, after updating the "Current phase" line in `CLAUDE.md`.
+
+### Prompts for later phases
+
+- **Phase 1:** "Phase 1 - virtual pointer. Implement VirtualPointer, its overlay drawing and the KeyShortcutListener.dispatch(binding) hook, with the Pointer-mode layout from the design doc plus Start, View, LB/RB and LT/RT on the world screen. Real touch or mouse input must hide the pointer."
+- **Phase 2:** "Phase 2 - map cursor. Implement MapCursor following design doc section 5, including the A/X tap rule, edge scrolling and the rule that the cursor never leaves the screen. Add WorldMapHolder.tileGroupAt as a hook. Y opens a minimal focus navigator limited to the unit action bar."
+- **Phase 3:** "Phase 3 - focus core. Implement FocusCandidates, SpatialScoring (with unit tests covering grids, uneven rows and scroll panes), FocusNavigator, the focus ring and the full ModeController with focus memory. Then make every popup in ordinary play work by d-pad alone."
+- **Phase 4, one screen at a time:** "Phase 4, screen: TechPickerScreen. Run the focus navigator on it, list the candidates it finds and where d-pad navigation goes wrong, then fix it with the minimum FocusHints. Only touch the screen's own file if a hint can't do it, and record any such change in HOOKS.md."
+
+### Working habits that help
+
+- One phase per session, one commit per working sub-step; ask for a summary of hook changes at the end.
+- Update the "Current phase" line in `CLAUDE.md` before each session.
+- Review the diffs of upstream files yourself; they are what make future merges easy or painful.
+- When something feels wrong on the Odin, describe it concretely ("pressing down from the Pick button skips the Close button") and ask for a failing unit test first, then the fix.
+
+## Risks, open questions and decisions
+
+The two biggest risks are double input on Android and the long tail of awkward screens. Phase 0 settles the first within a weekend; the second is expected and handled one screen at a time.
+
+### Risks
+
+| Risk | What would happen | Mitigation | Known by |
+| --- | --- | --- | --- |
+| Android also delivers pad presses as key events | Every d-pad press also pans the map; A or B may fire twice | Test first; filter `BUTTON_*` and d-pad key codes in `UncivStage.keyDown` while the controller is active | Phase 0 |
+| The Odin's built-in controls aren't seen as a standard gamepad | No events, or odd button numbering | Check the debug overlay; fall back to raw key codes on Android if needed | Phase 0 |
+| Some listener ignores synthesized touches (for example one that reads `Gdx.input.getX()` or `isTouched()` directly) | A does nothing on that widget | For the map, call the tap handler through a small hook; elsewhere use `Actor.activate`. Checked so far: libGDX `GestureDetector` stamps touch-down with `Gdx.input.getCurrentEventTime()` (stale for synthesized events) but only uses it for fling and `isLongPressed()`, which Unciv never calls; long press is timer-based. `ZoomableScrollPane`'s edge auto-scroll reads the real mouse position, so the virtual pointer won't trigger it (the map cursor does its own edge scrolling anyway) | Phases 1-2 |
+| Walking big actor trees is slow on Android | Stutter when moving focus on the city screen or Empire Overview | Always skip the map's `TileGroupMap` (Unciv's own `createTileGroupMapDispatcherVetoer` does the same for shortcuts), cache candidates, throttle recomputes | Phase 3 |
+| Geometry picks odd neighbors on irregular layouts | Focus jumps somewhere unexpected on the tech tree or city screen | `FocusHints`, one screen per session, unit tests for each fixed case | Phase 4 |
+| `SelectBox` dropdowns are separate actors on the stage, not children of the box | Focus can't reach the open list | Special-case the open dropdown as its own focus context | Phase 3 |
+| Upstream refactors a file you hooked (the recent `com.unciv.view` refactor shows how fast things move) | Merge conflicts | Tiny hooks, `HOOKS.md`, merge at release tags | Every merge |
+| Steam's desktop controller configuration | Double input while testing on desktop | Close Steam or disable that configuration | Phase 0 |
+| Popups that appear while input is disabled (during the AI turn) | Focus doesn't land in the popup | The mode controller re-checks the context on every tick, including when input is re-enabled | Phase 3 |
+| Text entry | Typing a save name or city name needs the on-screen keyboard | Accept default names; A on a text field opens Android's keyboard | Phase 3 |
+| Web build (only matters for upstream) | TeaVM fails to compile the gdx-controllers library | Only launchers reference `GamepadBackend`; run the web compile check before any PR | Before a PR |
+
+### Open questions to settle by playing
+
+- **What the d-pad does on the map:** jump into the HUD (current design) or step the cursor one hex. Decide after Phase 2; keep the other as a setting.
+- **Start for Next Turn:** a plain press (current design) or press-and-hold to end the turn. Decide after Phase 1.
+- **Hover info:** whether the tile info panel should follow the cursor or only change on A.
+- **Desktop on ARM Linux:** if you ever run the desktop build on an ARM Linux device, confirm Jamepad ships natives for it first.
+
+### Decisions already made
+
+- Hybrid approach: pointer first, then map cursor, then focus navigation screen by screen.
+- Controller code is additive and can be switched off in Options.
+- No game logic in controller code; every action goes through an existing input path.
+- No backend interface: `GamepadBackend` is the only producer of `PadEvent`s, and unit tests feed `PadEvent`s straight into `ControllerInput` (the coding standards forbid single-implementation interfaces).
+- `ControllerSettings.enabled` takes effect at the next start; when off, the library is never initialized.
+- Port ideas from gdx-controllerutils rather than adding it as a dependency. Its code is Apache-2.0 and Unciv is MPL-2.0; reusing ideas avoids licensing questions in any upstream PR.
+- Button-prompt art: draw simple glyphs, or use a CC0 icon pack after checking its license.
+
+## Upstreaming notes (optional)
+
+The habits this doc already asks for (isolated package, tiny hooks, an off switch, no game logic in controller code) are most of what an upstream PR needs, so nothing extra is required while building for yourself.
+
+If the fork turns out well:
+
+1. **Start a conversation first.** Open a feature request on the Unciv GitHub (the template asks for one; blank issues are disabled), link [issue #11019](https://github.com/yairm210/Unciv/issues/11019), and describe the opt-in design. The maintainer's objection was that he can't test without a controller, so offer short screen recordings and to maintain the feature yourself. Unciv's Discord is linked from the issue chooser for informal questions.
+2. **Ship it upstream disabled by default**, so nothing changes for anyone who doesn't turn it on.
+3. **Split it into small PRs**, each green on `./gradlew tests:test` and the web compile check:
+   1. gdx-controllers plumbing, `ControllerSupport`, the settings stub and the `KeyShortcutListener.dispatch` hook;
+   2. the virtual pointer;
+   3. the map cursor;
+   4. the focus navigator framework and popup support;
+   5. per-screen hints, a few screens per PR.
+4. **Translations.** Every new user-facing string (options labels, prompts) needs an entry in `android/assets/jsons/translations/template.properties`; `TranslationFileWriter` generates the per-language files from it. Translators handle the rest.
+5. **Be upfront that the code was written with Claude Code.** Recent changelogs credit contributions as LLM changes, so this is accepted, but reviewers will still expect you to understand and defend every line.
+6. **Expect review on style:** exit early, `for` loops, no single-implementation interfaces (see `docs/Developers/Coding-standards.md`).
+
+## References
+
+### Unciv
+
+- [Unciv repository](https://github.com/yairm210/Unciv) - source inspected at commit 26e3243 (Dec 4, 2026), release 5.0.5
+- [Building Locally](https://yairm210.github.io/Unciv/Developers/Building-Locally/) - also in the repo as `docs/Developers/Building-Locally.md`
+- [Mods documentation](https://yairm210.github.io/Unciv/Modders/Mods/) - confirms mods are data only
+- In the repo: `docs/Developers/Testing-Android-Builds.md` (APK builds and `adb`), `docs/Developers/Coding-standards.md`, `docs/Developers/UI-development.md` (FasterUIDevelopment), `web/BUILDING.md` (web build)
+- [Issue #11019: controller support](https://github.com/yairm210/Unciv/issues/11019) and [issue #1236: Android TV](https://github.com/yairm210/Unciv/issues/1236), both closed as not planned
+
+### Libraries and prior art
+
+- [gdx-controllers](https://github.com/libgdx/gdx-controllers) - the libGDX controller extension (desktop through Jamepad/SDL, Android, iOS, GWT)
+- [gdx-controllerutils: Button operable Scene2d](https://github.com/MrStahlfelge/gdx-controllerutils/wiki/Button-operable-Scene2d) - `ControllerMenuStage`, focus navigation for Scene2D
+
+### Console Civ
+
+- [Civilization VI Console FAQ](https://support.civilization.com/hc/en-us/articles/37661409606547-Civilization-VI-Console-FAQ) - d-pad focus cycling on a shared hex, tooltip modes
+- [CivFanatics: cursor and camera on controller (Civ VII)](https://forums.civfanatics.com/threads/controller-question-is-there-a-way-to-put-the-cursor-on-screen.695271) - separate cursor and camera, cursor lost off-screen
+- [Civ VII Switch update notes](https://www.perfectly-nintendo.com/sid-meiers-civilization-vii-switch-all-the-updates) - focus fixes through v1.5.1 (Nov 2026)
+
+## Revision log
+
+**Dec 4, 2026 — verified against the source and turned into the repo copy.** Every path in the Codebase map exists at commit 26e3243 (the `5.0.5` tag is two commits earlier, with no input-related changes). Changes from the planning draft:
+
+- gdx-controllers is at **2.2.4** (June 2025), not 2.2.2; compatibility with libGDX 1.14.2 and minSdk 21 checked from the published POM/AAR.
+- Android double input: the cause is the library's `ignoreNoGamepadButtons` default, so the primary mitigation is setting it to `false` in the Android starter; the `UncivStage.keyDown` filter becomes the fallback.
+- Backend facts recorded: desktop triggers are axes 4/5, Android hat d-pads and triggers already arrive as buttons, Android View/Select usually arrives as `KEYCODE_BUTTON_SELECT`, and both backends call back on the GL thread.
+- `dispatch(binding)` details: it resolves through the binding's current key; the listener is found through `stage.listeners`.
+- Synthesized-touch risk narrowed: `GestureDetector` timing is safe for taps; map edge auto-scroll reads the real mouse.
+- Dev workflow rewritten for the real setup: headless masamune builds everything (JDK and Android SDK in `~/.local/share`, memory-capped `ugradle` wrapper), the Odin installs over wireless adb, and the desktop is optional via a fat JAR. Android Studio is not required.
+- The couch build's launcher name is "Unciv Couch".
+- Added `StickMath.kt`; the debug overlay lives in `ControllerOverlay` from Phase 0 on.

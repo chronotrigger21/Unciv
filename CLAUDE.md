@@ -1,0 +1,52 @@
+# Unciv controller fork - notes for Claude Code
+
+## What this fork is
+Personal fork of Unciv (open-source Civ V remake; Kotlin, libGDX 1.14.2, Gradle) adding native gamepad
+support: a virtual pointer, a Civ-console-style map cursor, and d-pad focus navigation for menus.
+Read docs/controller/DESIGN.md before changing anything in the controller package.
+Main target device: AYN Odin 2 Mini (Android handheld with built-in gamepad controls). Secondary: desktop + Xbox pad.
+
+## Golden rules
+- New code lives in core/src/com/unciv/ui/components/input/controller/ (settings in models/metadata,
+  the options tab in ui/popups/options). Being in the core module gives access to `internal` helpers
+  such as Actor.activate().
+- Hooks into existing upstream files stay tiny (a few lines at most). Record every hook in
+  docs/controller/HOOKS.md with file, line context and reason.
+- Only GamepadBackend.kt may import com.badlogic.gdx.controllers.* (launchers may also touch their own
+  platform backend class, e.g. AndroidControllers). Nothing reachable from the web launcher may reference
+  GamepadBackend; launchers wire it in through ControllerSupport.starter.
+- Never call game logic directly for player actions. Reuse existing input paths: synthesized touch/mouse
+  events, Actor.activate(ActivationTypes...), or KeyShortcutListener.dispatch(binding).
+- Send synthesized events to Gdx.input.inputProcessor (null while InputDisabling is active), never
+  straight to a Stage, and set ControllerInput.isSynthesizing while doing it.
+- Touch, mouse and keyboard behavior must not change.
+- Follow docs/Developers/Coding-standards.md: exit early; `for (x in list)` rather than forEach;
+  no .let / ?: chains in multi-line functions; no interface with a single implementation.
+
+## Branches
+- `master` mirrors upstream (remote `upstream` = yairm210/Unciv); never commit to it.
+- `controller/main` is the fork's long-lived branch (started at tag 5.0.5); one branch per phase off it.
+- Merge upstream only at release tags: `git fetch upstream --tags && git merge <tag>`.
+
+## Commands (this machine: masamune, headless, no display, no controller)
+Use the `ugradle` wrapper instead of `./gradlew`: it sets JAVA_HOME/ANDROID_HOME, runs Gradle without a
+daemon in its own 6 GB systemd scope (so a build can't OOM-kill Claude sessions), and supplies a user-space
+libfontconfig so the font-dependent tests pass headless.
+- Compile check: ugradle core:compileKotlin desktop:compileKotlin   (~3 min cold)
+- Unit tests: ugradle tests:test   (one class: --tests '*StickMathTest*')
+- Android APK: ugradle android:assembleCouch -> android/build/outputs/apk/couch/
+- Desktop fat JAR for Ben's PC: ugradle desktop:dist -> desktop/build/libs/
+- Install on the Odin (wireless adb, see DESIGN.md "Dev environment"): adb connect <ip>:<port>; adb install -r <apk>
+- Device logs: adb logcat -s Unciv (or filter by the app's pid)
+- Web compile check (only before an upstream PR): ugradle -Pweb :web:compileKotlin
+- Never run desktop:run here (no display).
+- Kill stray Kotlin compile daemons after long sessions: pkill -f KotlinCompileDaemon
+
+## Testing expectations
+- Pure logic (spatial scoring, layouts, deadzone and repeat timing) gets JUnit tests under
+  tests/src/com/unciv/ui/components/input/controller/.
+- For anything visual, end with a short checklist of what Ben should try on the Odin, and separately
+  what to try with a controller on desktop.
+
+## Current phase
+Phase 0 - foundation and spike (code done on controller/phase-0; waiting on device testing)   <- update this line every session
