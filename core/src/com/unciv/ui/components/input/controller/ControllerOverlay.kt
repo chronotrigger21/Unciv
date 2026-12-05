@@ -23,6 +23,7 @@ import kotlin.math.sin
  *  - Phase 0: the debug panel (Options > Debug > "Show controller debug overlay").
  *  - Phase 1: the virtual pointer, and the hold-to-end-turn progress bar on the Next Turn button.
  *  - Phase 2: the map cursor's reticle (its hex outline is a [MapCursorHighlight] inside the map) and the focus ring.
+ *  - Phase 3: the ring follows [FocusNavigator.ringBounds] (an open dropdown's chosen item; clipped to scroll panes).
  */
 object ControllerOverlay {
     private const val padding = 6f
@@ -61,9 +62,9 @@ object ControllerOverlay {
         val showHold = ControllerInput.startHold.isHolding && holdTarget != null && holdTarget.stage === stage
         val showReticle = ControllerInput.isStarted && ControllerInput.mode == ControllerMode.Map
             && ControllerInput.mapCursor.isVisible && UncivGame.Current.worldScreen?.stage === stage
-        val focused = ControllerInput.focus.focused
-        val showRing = ControllerInput.isStarted && ControllerInput.mode == ControllerMode.Focus
-            && focused != null && focused.stage === stage
+        val ringActor = if (ControllerInput.isStarted && ControllerInput.mode == ControllerMode.Focus)
+            ControllerInput.focus.ringBounds(ringBounds) else null
+        val showRing = ringActor != null && ringActor.stage === stage
         if (!showPointer && !showDebug && !showHold && !showReticle && !showRing) return
 
         val batch = stage.batch
@@ -72,7 +73,7 @@ object ControllerOverlay {
         if (showDebug) drawDebugPanel(stage, batch)
         if (showHold) drawHoldBar(batch, holdTarget, ControllerInput.startHold.progress)
         if (showReticle) drawReticle(batch)
-        if (showRing) drawFocusRing(batch, focused)
+        if (showRing) drawFocusRing(batch)
         if (showPointer) drawPointer(stage, batch)
         batch.end()
     }
@@ -87,9 +88,8 @@ object ControllerOverlay {
         batch.color = Color.WHITE
     }
 
-    /** A gold outline, with a dark edge, just outside the focused actor; the actor itself is never modified. */
-    private fun drawFocusRing(batch: Batch, actor: Actor) {
-        FocusNavigator.stageBounds(actor, ringBounds)
+    /** A gold outline, with a dark edge, just outside [ringBounds] (the focused actor); the actor itself is never modified. */
+    private fun drawFocusRing(batch: Batch) {
         // Gently pulse so it reads as "focus" rather than a selected state
         val pulse = 0.75f + 0.25f * sin(TimeUtils.millis() % 1200L / 1200f * 2f * Math.PI.toFloat())
         val dot = ImageGetter.getWhiteDotDrawable()
@@ -206,8 +206,13 @@ object ControllerOverlay {
         sb.append(if (cursor.isVisible) " shown" else " hidden")
         val hovered = cursor.hovered
         if (hovered != null) sb.append(", hex ").append(hovered.tileView.position().toString())
-        val focused = ControllerInput.focus.focused
-        if (focused != null) sb.append("\nFocus: ").append(focused.javaClass.simpleName)
+        val focus = ControllerInput.focus
+        if (focus.isActive) {
+            sb.append("\nFocus (").append(focus.scope.name).append(", ").append(focus.candidates.size).append(" candidates): ")
+            sb.append(focus.focused?.javaClass?.simpleName ?: "none")
+            if (focus.dropdown != null) sb.append(", dropdown open")
+        }
+        sb.append("\nRemembered contexts: ").append(ControllerInput.modes.memory.size)
 
         val unknownAxis = ControllerInput.lastUnknownAxis
         if (unknownAxis != null)

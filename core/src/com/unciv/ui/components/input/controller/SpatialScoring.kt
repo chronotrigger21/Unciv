@@ -3,84 +3,126 @@ package com.unciv.ui.components.input.controller
 import com.badlogic.gdx.math.Rectangle
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.tan
 
 /**
  *  Picks the widget to move focus to, from rectangles in stage coordinates (y up). Pure functions, unit-tested.
- *  See docs/controller/DESIGN.md, "Focus navigator". Phase 2 only uses it for the unit action bar; Phase 3 extends it.
+ *  See docs/controller/DESIGN.md, "Focus navigator". Used by [FocusCandidates].
  *
- *  For direction D:
- *  1. Only candidates whose center lies beyond the current one's center in direction D count.
- *  2. "Along" is the gap between the facing edges in direction D (0 if they touch or overlap);
- *     "sideways" is the gap between the two rectangles across D (0 if they overlap, i.e. same row or column).
- *  3. Candidates must lie in a 60 degree cone (sideways <= along * tan 30); if none do, a 90 degree one.
- *  4. Score = along + 2 * sideways, plus a small tie-break on the offset between centers; lowest wins. Never wraps.
+ *  Modeled on Android's FocusFinder (the design's cone test, tried first, skipped close neighbors that sit diagonally,
+ *  e.g. Down from an Options tab to the first dropdown below it). For direction D:
+ *  1. Only candidates whose center lies beyond the current one's center in direction D count. Never wraps.
+ *  2. "Along" is the gap between the facing edges in direction D (0 if they touch or overlap); "across" is the offset
+ *     between the two centers across D. A candidate is "in the beam" if the two rectangles overlap across D (same row
+ *     for Left/Right, same column for Up/Down).
+ *  3. Score = 13 * along² + across²; lowest wins.
+ *  4. The best candidate in the beam beats the best one outside it, except moving up or down when the outside one lies
+ *     entirely closer (its far edge comes before the beam candidate's near edge).
+ *
+ *  Scroll panes: a candidate scrolled completely out of view in a scroll pane only counts when the focus is inside that
+ *  same pane (moving on through a list scrolls it into view); hidden candidates of other panes are skipped.
  */
 object SpatialScoring {
-    private val narrowCone = tan(Math.toRadians(30.0)).toFloat()
-    private const val WIDE_CONE = 1f // tan 45
-    private const val CENTER_TIE_BREAK = 0.1f
+    private const val ALONG_WEIGHT = 13f
 
     /** Index of the best candidate in [direction] (Up, Down, Left or Right) from [from], or -1 if there is none. */
-    fun best(from: Rectangle, candidates: List<Rectangle>, direction: NavAction): Int {
-        val narrow = best(from, candidates, direction, narrowCone)
-        if (narrow >= 0) return narrow
-        return best(from, candidates, direction, WIDE_CONE)
+    fun best(from: Rectangle, candidates: List<Rectangle>, direction: NavAction): Int =
+        best(from, candidates, direction, null)
+
+    /**
+     *  Like [best], but [clips] gives, per candidate, the scroll pane that hides it completely (null if it's at least
+     *  partly visible), and [focusPanes] the scroll panes the focus is inside. Hidden candidates count only when their
+     *  pane is one of [focusPanes] (compared by identity).
+     */
+    fun best(from: Rectangle, candidates: List<Rectangle>, direction: NavAction, clips: List<Any?>, focusPanes: List<Any>): Int {
+        val reachable = BooleanArray(candidates.size) { isReachable(clips[it], focusPanes) }
+        return best(from, candidates, direction, reachable)
     }
 
-    private fun best(from: Rectangle, candidates: List<Rectangle>, direction: NavAction, cone: Float): Int {
-        var bestIndex = -1
-        var bestScore = Float.MAX_VALUE
+    fun isReachable(clip: Any?, focusPanes: List<Any>): Boolean {
+        if (clip == null) return true
+        for (pane in focusPanes) if (pane === clip) return true
+        return false
+    }
+
+    private fun best(from: Rectangle, candidates: List<Rectangle>, direction: NavAction, reachable: BooleanArray?): Int {
+        var beamIndex = -1
+        var beamScore = Float.MAX_VALUE
+        var otherIndex = -1
+        var otherScore = Float.MAX_VALUE
         for ((index, candidate) in candidates.withIndex()) {
-            val score = score(from, candidate, direction, cone)
-            if (score < 0f || score >= bestScore) continue
-            bestIndex = index
-            bestScore = score
+            if (reachable != null && !reachable[index]) continue
+            val score = score(from, candidate, direction)
+            if (score < 0f) continue
+            if (isInBeam(from, candidate, direction)) {
+                if (score >= beamScore) continue
+                beamIndex = index
+                beamScore = score
+            } else {
+                if (score >= otherScore) continue
+                otherIndex = index
+                otherScore = score
+            }
         }
-        return bestIndex
+        if (beamIndex < 0) return otherIndex
+        if (otherIndex < 0) return beamIndex
+        if (direction == NavAction.Left || direction == NavAction.Right) return beamIndex
+        // Up and down: the beam wins unless the other candidate lies entirely before it
+        val beamAlong = along(from, candidates[beamIndex], direction)
+        val otherFarEdge = alongToFarEdge(from, candidates[otherIndex], direction)
+        return if (otherFarEdge < beamAlong) otherIndex else beamIndex
     }
 
-    /** Score of [to] seen from [from] in [direction], or -1 if it isn't in that direction within the [cone]. */
-    fun score(from: Rectangle, to: Rectangle, direction: NavAction, cone: Float = narrowCone): Float {
+    /** Score of [to] seen from [from] in [direction] (lower is better), or -1 if it isn't in that direction. */
+    fun score(from: Rectangle, to: Rectangle, direction: NavAction): Float {
         val fromCenterX = from.x + from.width / 2
         val fromCenterY = from.y + from.height / 2
         val toCenterX = to.x + to.width / 2
         val toCenterY = to.y + to.height / 2
-        val along: Float
-        val sideways: Float
-        val centerOffset: Float
-        when (direction) {
+        val across = when (direction) {
             NavAction.Up -> {
                 if (toCenterY <= fromCenterY) return -1f
-                along = max(0f, to.y - (from.y + from.height))
-                sideways = gap(from.x, from.width, to.x, to.width)
-                centerOffset = abs(toCenterX - fromCenterX)
+                abs(toCenterX - fromCenterX)
             }
             NavAction.Down -> {
                 if (toCenterY >= fromCenterY) return -1f
-                along = max(0f, from.y - (to.y + to.height))
-                sideways = gap(from.x, from.width, to.x, to.width)
-                centerOffset = abs(toCenterX - fromCenterX)
+                abs(toCenterX - fromCenterX)
             }
             NavAction.Right -> {
                 if (toCenterX <= fromCenterX) return -1f
-                along = max(0f, to.x - (from.x + from.width))
-                sideways = gap(from.y, from.height, to.y, to.height)
-                centerOffset = abs(toCenterY - fromCenterY)
+                abs(toCenterY - fromCenterY)
             }
             NavAction.Left -> {
                 if (toCenterX >= fromCenterX) return -1f
-                along = max(0f, from.x - (to.x + to.width))
-                sideways = gap(from.y, from.height, to.y, to.height)
-                centerOffset = abs(toCenterY - fromCenterY)
+                abs(toCenterY - fromCenterY)
             }
             else -> return -1f
         }
-        if (sideways > along * cone) return -1f
-        return along + 2 * sideways + CENTER_TIE_BREAK * centerOffset
+        val along = along(from, to, direction)
+        return ALONG_WEIGHT * along * along + across * across
     }
 
-    /** Gap between the intervals [aStart, aStart + aLength] and [bStart, bStart + bLength]; 0 if they overlap. */
-    private fun gap(aStart: Float, aLength: Float, bStart: Float, bLength: Float): Float =
-        max(0f, max(bStart - (aStart + aLength), aStart - (bStart + bLength)))
+    /** Gap between the facing edges in [direction], 0 if they touch or overlap. */
+    private fun along(from: Rectangle, to: Rectangle, direction: NavAction): Float = when (direction) {
+        NavAction.Up -> max(0f, to.y - (from.y + from.height))
+        NavAction.Down -> max(0f, from.y - (to.y + to.height))
+        NavAction.Right -> max(0f, to.x - (from.x + from.width))
+        NavAction.Left -> max(0f, from.x - (to.x + to.width))
+        else -> 0f
+    }
+
+    /** Distance from [from]'s facing edge to [to]'s far edge in [direction]. */
+    private fun alongToFarEdge(from: Rectangle, to: Rectangle, direction: NavAction): Float = when (direction) {
+        NavAction.Up -> max(0f, to.y + to.height - (from.y + from.height))
+        NavAction.Down -> max(0f, from.y - to.y)
+        NavAction.Right -> max(0f, to.x + to.width - (from.x + from.width))
+        NavAction.Left -> max(0f, from.x - to.x)
+        else -> 0f
+    }
+
+    /** The rectangles overlap across [direction]: same column for Up/Down, same row for Left/Right. */
+    fun isInBeam(from: Rectangle, to: Rectangle, direction: NavAction): Boolean = when (direction) {
+        NavAction.Up, NavAction.Down -> to.x < from.x + from.width && from.x < to.x + to.width
+        NavAction.Left, NavAction.Right -> to.y < from.y + from.height && from.y < to.y + to.height
+        else -> false
+    }
 }

@@ -2,22 +2,28 @@ package com.unciv.ui.components.input.controller
 
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
+import com.badlogic.gdx.math.Rectangle
 import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.scenes.scene2d.Actor
+import com.badlogic.gdx.scenes.scene2d.Group
 import com.badlogic.gdx.utils.TimeUtils
 import com.unciv.UncivGame
 import com.unciv.models.metadata.ControllerSettings
+import com.unciv.ui.components.input.ActivationTypes
 import com.unciv.ui.components.input.KeyShortcutListener
+import com.unciv.ui.components.input.activate
 import com.unciv.ui.components.input.KeyboardBinding
+import com.unciv.ui.popups.Popup
 import com.unciv.ui.popups.activePopup
+import com.unciv.ui.screens.basescreen.BaseScreen
 import com.unciv.ui.screens.worldscreen.WorldScreen
 import kotlin.math.roundToInt
 
 /**
  *  Entry point of the controller layer: receives [PadEvent]s from the backend and processes them once per frame.
  *
- *  [ModeController] picks the mode every frame (Phase 2: Map on the world screen with no popup, Focus while in the unit
- *  action bar, Pointer everywhere else, L3 to force Pointer) and input is routed to it:
+ *  [ModeController] picks the mode every frame (Focus in popups, Map on the world screen with no popup or Focus while in
+ *  the unit action bar, Pointer everywhere else, L3 to force Pointer) and input is routed to it:
  *  [MapCursor] (Map), [FocusNavigator] (Focus) or [VirtualPointer] (Pointer). On the world screen Start, View, LB/RB and
  *  LT/RT fire their keyboard bindings in every mode (Start needs a short hold when it would end the turn).
  *  This object must never reference [GamepadBackend]: it is reachable from the web build through `UncivStage`.
@@ -34,7 +40,7 @@ object ControllerInput {
     val focus = FocusNavigator()
     val mode get() = modes.mode
 
-    /** Start held while the Next Turn button would end the turn; [ControllerOverlay] draws its progress on [holdTarget]. */
+    /** Start held on the world screen (to end the turn, or for the Next Turn menu); [ControllerOverlay] draws its progress on [holdTarget]. */
     val startHold = HoldTimer()
     var holdTarget: Actor? = null
         private set
@@ -95,7 +101,7 @@ object ControllerInput {
         if (isSynthesizing) return
         pointer.hide()
         mapCursor.hide()
-        focus.close()
+        focus.onRealInput()
     }
 
     /** Re-reads the context (screen, popup) and handles a mode change. Cheap; called every tick and after each button. */
@@ -103,12 +109,44 @@ object ControllerInput {
         val old = modes.mode
         val screen = UncivGame.Current.screen
         val popup = screen?.activePopup
+        val leaving = modes.context
         modes.update(screen, popup, screen is WorldScreen, focus.isActive)
-        if (modes.contextChanged && focus.isActive) {
-            focus.close()
-            modes.update(screen, popup, screen is WorldScreen, false)
+        if (modes.contextChanged) {
+            switchFocusContext(leaving, screen, popup)
+            modes.update(screen, popup, screen is WorldScreen, focus.isActive)
         }
         if (modes.mode != old) onModeChanged(old, modes.mode)
+    }
+
+    /**
+     *  The screen or popup changed: remember where focus was in the context being left, then focus the new one, restoring
+     *  its remembered focus if it has one. A popup gets its default focus; the world screen returns to the unit action
+     *  bar only if that's where focus was, otherwise to the map cursor, which never moved.
+     */
+    private fun switchFocusContext(leaving: Any?, screen: BaseScreen?, popup: Popup?) {
+        if (leaving != null) {
+            val container = focus.container
+            val focused = focus.focused
+            if (container == null) modes.memory.forget(leaving)
+            else {
+                if (focused != null) FocusNavigator.stageBounds(focused, rect)
+                else rect.set(Float.NaN, Float.NaN, 0f, 0f)
+                modes.memory.remember(leaving, container, focused, rect.x + rect.width / 2, rect.y + rect.height / 2)
+            }
+        }
+        focus.close()
+        val context: Any = popup ?: screen
+            ?: return
+        val saved = modes.memory.recall(context)
+        if (popup != null) {
+            if (saved == null) focus.open(popup, FocusScope.Popup)
+            else focus.open(popup, FocusScope.Popup, saved.actor as? Actor, saved.centerX, saved.centerY)
+            return
+        }
+        val container = saved?.container as? Group
+            ?: return
+        if (container.stage == null || !FocusCandidates.isShown(container)) return
+        focus.open(container, FocusScope.Hud, saved.actor as? Actor, saved.centerX, saved.centerY)
     }
 
     private fun onModeChanged(old: ControllerMode, new: ControllerMode) {
@@ -116,9 +154,10 @@ object ControllerInput {
             synthesize { pointer.releaseHeld(Gdx.input.inputProcessor) }
             pointer.hide()
         }
-        if (old == ControllerMode.Focus) focus.close()
+        // Focus stays open under a forced Pointer mode, so L3 returns to it; back on the map it has no business
+        if (new == ControllerMode.Map) focus.close()
         // Leaving the map hides its highlight, but the cursor stays "in use", so A works right away when it's back
-        if (new == ControllerMode.Pointer) mapCursor.suspend()
+        if (new == ControllerMode.Pointer || (new == ControllerMode.Focus && focus.scope == FocusScope.Popup)) mapCursor.suspend()
     }
 
     private fun handle(event: PadEvent) {
@@ -206,15 +245,17 @@ object ControllerInput {
             NavAction.Confirm -> synthesize { mapCursor.tap(screen, target, Input.Buttons.LEFT) }
             NavAction.MoveHere -> synthesize { mapCursor.tap(screen, target, Input.Buttons.RIGHT) }
             NavAction.Cancel -> pressBack()
-            NavAction.UnitActions -> focus.open(screen.unitActionsTable)
+            NavAction.UnitActions -> focus.open(screen.unitActionsTable, FocusScope.Hud)
             NavAction.Recenter -> mapCursor.recenter(screen)
             else -> worldScreenButton(action)
         }
     }
 
     private fun focusButtonDown(button: PadButton) {
-        val action = ControllerLayout.focus[button]
+        val inPopup = focus.scope == FocusScope.Popup
+        val action = (if (inPopup) ControllerLayout.popupFocus else ControllerLayout.focus)[button]
         if (action == null) {
+            if (inPopup) return
             // Anything else leaves the action bar and does what it does on the map
             focus.close()
             updateMode()
@@ -225,7 +266,12 @@ object ControllerInput {
         when (action) {
             NavAction.Up, NavAction.Down, NavAction.Left, NavAction.Right -> focus.press(action, settings)
             NavAction.Confirm, NavAction.Secondary -> activateFocused(action == NavAction.Secondary)
-            NavAction.Cancel -> focus.close()
+            NavAction.Cancel -> {
+                if (focus.cancel()) return
+                if (inPopup) pressBack()
+                else focus.close()
+            }
+            NavAction.PageUp, NavAction.PageDown -> focus.page(action == NavAction.PageDown)
             NavAction.TogglePointer -> {
                 val focused = focus.focused
                 if (focused == null) forcePointer(mapCursor.x, mapCursor.y)
@@ -239,10 +285,14 @@ object ControllerInput {
     }
 
     private fun activateFocused(secondary: Boolean) {
-        if (worldMapScreen() == null) return
+        val stage = focus.container?.stage
+            ?: return
+        // Activation actions don't go through the input processor, so check it's live (not disabled for the AI's turn)
+        if (Gdx.input.inputProcessor !== stage) return
         var stay = true
         synthesize { stay = focus.activate(secondary, ::tapAtStage) }
-        if (!stay) focus.close()
+        // Leaving the action bar waits two frames: if the action opened a popup, focus comes back here when it closes
+        if (!stay && focus.scope == FocusScope.Hud) focus.closeSoon()
     }
 
     /** Start, View, LB/RB and LT/RT: the same in every mode, and only on the world screen with no popup open. */
@@ -298,7 +348,7 @@ object ControllerInput {
         when (action) {
             NavAction.Confirm -> synthesize { pointer.release(target, Input.Buttons.LEFT) }
             NavAction.Secondary -> synthesize { pointer.release(target, Input.Buttons.RIGHT) }
-            NavAction.Primary -> startHold.cancel()
+            NavAction.Primary -> releaseStart()
             else -> {}
         }
     }
@@ -311,7 +361,9 @@ object ControllerInput {
     }
 
     private fun updateFocus(delta: Float) {
-        focus.update(state, delta, UncivGame.Current.settings.controller)
+        val screen = UncivGame.Current.screen
+        val scrollSpeed = if (screen == null) 0f else FOCUS_SCROLL_SPEED * minOf(screen.stage.width, screen.stage.height)
+        focus.update(state, delta, UncivGame.Current.settings.controller, scrollSpeed)
         if (!focus.isActive) updateMode()
     }
 
@@ -335,19 +387,35 @@ object ControllerInput {
 
     /**
      *  Start presses the Next Turn button, whatever it currently shows (Next unit, Pick a tech...).
-     *  When that would end the turn, Start must be held for [ControllerSettings.endTurnHoldSeconds] instead, so a
-     *  stray press can't end it ([updateStartHold] fires it).
+     *  - When that would end the turn, Start must be held for [ControllerSettings.endTurnHoldSeconds] instead, so a
+     *    stray press can't end it ([updateStartHold] fires it).
+     *  - Otherwise a short press does the button's action when Start is released, and holding it for
+     *    [MENU_HOLD_SECONDS] opens the Next Turn menu instead (the button's long-press / right-click menu, which offers
+     *    "Next Turn" with units still idle).
      */
     private fun pressStart() {
         val screen = worldMapScreen()
             ?: return
-        val holdSeconds = UncivGame.Current.settings.controller.endTurnHoldSeconds
-        if (holdSeconds <= 0f || !screen.nextTurnButton.isNextTurnAction()) {
+        val endsTurn = screen.nextTurnButton.isNextTurnAction()
+        val endTurnHold = UncivGame.Current.settings.controller.endTurnHoldSeconds
+        if (endsTurn && endTurnHold <= 0f) {
             dispatch(screen, KeyboardBinding.NextTurn)
             return
         }
+        startOpensMenu = !endsTurn
         holdTarget = screen.nextTurnButton
-        startHold.start(holdSeconds)
+        startHold.start(if (endsTurn) endTurnHold else MENU_HOLD_SECONDS)
+    }
+
+    /** Start released: a short press on a button that doesn't end the turn does its action now. */
+    private fun releaseStart() {
+        if (!startHold.isHolding) return
+        startHold.cancel()
+        if (!startOpensMenu) return
+        val screen = worldMapScreen()
+            ?: return
+        if (screen.nextTurnButton !== holdTarget) return
+        dispatch(screen, KeyboardBinding.NextTurn)
     }
 
     private fun updateStartHold(delta: Float) {
@@ -357,8 +425,13 @@ object ControllerInput {
             startHold.cancel() // a popup opened, the screen changed or input got disabled
             return
         }
-        if (startHold.update(delta)) dispatch(screen, KeyboardBinding.NextTurn)
+        if (!startHold.update(delta)) return
+        if (startOpensMenu) synthesize { screen.nextTurnButton.activate(ActivationTypes.RightClick) }
+        else dispatch(screen, KeyboardBinding.NextTurn)
     }
+
+    /** True while the current Start hold would open the Next Turn menu rather than end the turn. */
+    private var startOpensMenu = false
 
     /** The world screen, if it's showing with no popup open and input enabled; null otherwise. */
     private fun worldMapScreen(): WorldScreen? {
@@ -378,6 +451,7 @@ object ControllerInput {
     }
 
     private val coords = Vector2()
+    private val rect = Rectangle()
 
     private inline fun synthesize(action: () -> Unit) {
         isSynthesizing = true
@@ -390,4 +464,10 @@ object ControllerInput {
 
     /** Longest frame time the pointer moves for, so a stall doesn't fling it across the screen. */
     private const val MAX_DELTA = 0.1f
+
+    /** Holding Start this long opens the Next Turn menu when the button doesn't end the turn. */
+    private const val MENU_HOLD_SECONDS = 0.5f
+
+    /** Right-stick scrolling in Focus mode at full deflection, in short sides of the stage per second. */
+    private const val FOCUS_SCROLL_SPEED = 1.2f
 }

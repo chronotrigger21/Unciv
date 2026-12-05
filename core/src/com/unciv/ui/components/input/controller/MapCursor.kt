@@ -28,7 +28,7 @@ import kotlin.math.roundToInt
  *  - Jumps (LB/RB, R3) and zooming make the cursor follow a tile while the camera animates ([follow]).
  *  - A/X tap rule ([tap]): A over a plain tile (or nothing) taps the hovered hex, so it always acts on the highlighted
  *    hex; A over anything else (a city banner, a "move here" button, a HUD widget) taps the exact cursor point, so
- *    that actor gets it. X (right-click, "move here") always taps the hex. "Taps the hex" means its center, or the
+ *    that actor gets it. X (right-click, "move here") taps the hex, except over a HUD widget, which it right-clicks (the Next Turn menu). "Taps the hex" means its center, or the
  *    first uncovered point when a city banner covers the center ([MapCursorMath.TILE_TAP_FRACTIONS]); the map's tap
  *    listener treats any tap on a banner as a click on that city, whatever the button.
  *
@@ -201,8 +201,10 @@ class MapCursor {
         val stage = screen.stage
         val mapHolder = screen.mapHolder
         val group = hovered
-        // X always means "move to this hex"; A goes to the hex unless the cursor is on something else
-        val atExactPoint = button != Input.Buttons.RIGHT && !isPlainMapHit(stage.hit(x, y, true), mapHolder)
+        // X means "move to this hex" (even over a city banner), unless the cursor is over the HUD, where it right-clicks the
+        // widget (e.g. the Next Turn button's menu); A goes to the hex unless the cursor is on something else
+        val hit = stage.hit(x, y, true)
+        val atExactPoint = if (button == Input.Buttons.RIGHT) isHudHit(hit, mapHolder) else !isPlainMapHit(hit, mapHolder)
         if (group == null || atExactPoint) coords.set(x, y)
         else if (!findTileTapPoint(group, stage)) return false
         stage.stageToScreenCoordinates(coords)
@@ -238,6 +240,9 @@ class MapCursor {
         if (hit is TileGroup || hit is TileGroupMap<*>) return true
         return hit === mapHolder || hit.parent === mapHolder
     }
+
+    /** True for hits on the HUD: anything that isn't part of the map holder. */
+    private fun isHudHit(hit: Actor?, mapHolder: WorldMapHolder): Boolean = hit != null && !hit.isDescendantOf(mapHolder)
 
     /**
      *  R3: center the camera on the cursor's hex. If it's already centered there, jump to the selected unit instead.
