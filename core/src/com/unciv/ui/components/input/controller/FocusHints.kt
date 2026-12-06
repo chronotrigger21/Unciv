@@ -9,6 +9,7 @@ import com.unciv.ui.components.widgets.TabbedPager
 import com.unciv.ui.screens.cityscreen.CityScreen
 import com.unciv.ui.screens.civilopediascreen.CivilopediaScreen
 import com.unciv.ui.screens.diplomacyscreen.DiplomacyScreen
+import com.unciv.ui.screens.mainmenuscreen.MainMenuScreen
 import com.unciv.ui.screens.mapeditorscreen.MapEditorScreen
 import com.unciv.ui.screens.newgamescreen.NationPickerPopup
 import com.unciv.ui.screens.newgamescreen.NewGameScreen
@@ -215,6 +216,13 @@ object FocusHints {
             defaultFocus = { context, _ -> PagerFocus.activeTabUnder(context as OptionsPopup) },
             neighbor = { context, candidates, from, direction ->
                 PagerFocus.neighbor(context as OptionsPopup, candidates, from, direction)
+            },
+        ),
+
+        // The Main Menu: Left / Right stay among the menu buttons; geometry jumped from Resume to the "?" corner button.
+        MainMenuScreen::class.java to FocusHint(
+            neighbor = { context, candidates, from, direction ->
+                MainMenuFocus.neighbor(context as MainMenuScreen, candidates, from, direction)
             },
         ),
 
