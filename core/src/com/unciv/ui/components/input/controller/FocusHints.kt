@@ -10,6 +10,7 @@ import com.unciv.ui.screens.cityscreen.CityScreen
 import com.unciv.ui.screens.civilopediascreen.CivilopediaScreen
 import com.unciv.ui.screens.diplomacyscreen.DiplomacyScreen
 import com.unciv.ui.screens.mapeditorscreen.MapEditorScreen
+import com.unciv.ui.popups.options.OptionsPopup
 import com.unciv.ui.screens.overviewscreen.EmpireOverviewScreen
 import com.unciv.ui.screens.pickerscreens.PickerScreen
 import com.unciv.ui.screens.pickerscreens.PolicyPickerScreen
@@ -199,9 +200,19 @@ object FocusHints {
 
         // Empire Overview: its categories are a TabbedPager. Down from the tab bar entered the Units page in the middle of
         // its grid, and Right from a wonder's icon jumped up to the tab bar; TabNavigation keeps the page and the tabs apart.
+        // Both open on the page last used, so focus starts on that page's tab, not the first one.
         EmpireOverviewScreen::class.java to FocusHint(
+            defaultFocus = { context, _ -> PagerFocus.activeTabUnder((context as EmpireOverviewScreen).stage.root) },
             neighbor = { context, candidates, from, direction ->
                 PagerFocus.neighbor((context as EmpireOverviewScreen).stage.root, candidates, from, direction)
+            },
+        ),
+
+        // The Options popup: a TabbedPager like the Empire Overview's. Right from a checkbox jumped up to the tab bar.
+        OptionsPopup::class.java to FocusHint(
+            defaultFocus = { context, _ -> PagerFocus.activeTabUnder(context as OptionsPopup) },
+            neighbor = { context, candidates, from, direction ->
+                PagerFocus.neighbor(context as OptionsPopup, candidates, from, direction)
             },
         ),
     ))
@@ -346,7 +357,7 @@ object FocusHints {
         return null
     }
 
-    private fun firstPager(group: Group): TabbedPager? {
+    fun firstPager(group: Group): TabbedPager? {
         for (child in group.children) {
             if (!child.isVisible) continue
             if (child is TabbedPager) return child
