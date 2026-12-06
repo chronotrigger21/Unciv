@@ -46,8 +46,8 @@ internal object SplitSidesFocus {
                 SideNavigation.Target.OtherSide -> candidates.best(from, direction, (if (fromLeft) right else left) as? Group)
                 SideNavigation.Target.RowOnRight -> rowOnRight(candidates, from, right)
                 SideNavigation.Target.SelectedOnLeft -> candidates.indexOf(selected(left))
-                SideNavigation.Target.NotOnLeft -> candidates.best(from, direction, outside = left)
-                SideNavigation.Target.NotOnRight -> candidates.best(from, direction, outside = right)
+                SideNavigation.Target.NotOnLeft -> candidates.best(from, direction, acceptActor = { !it.isDescendantOf(left) })
+                SideNavigation.Target.NotOnRight -> candidates.best(from, direction, acceptActor = { !it.isDescendantOf(right) })
             }
             if (index >= 0) return candidates.actors[index]
         }

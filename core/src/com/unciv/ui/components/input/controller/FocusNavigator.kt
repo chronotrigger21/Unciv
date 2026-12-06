@@ -336,6 +336,7 @@ class FocusNavigator {
         val tab = FocusHints.stepTabs(context, focused, root, forward)
             ?: return
         candidates.collect(root)
+        FocusDebug.dumpCandidates("tabs ${FocusDebug.describe(tab)}", candidates)
         if (candidates.indexOf(tab) >= 0) setFocus(tab, scroll = true)
     }
 

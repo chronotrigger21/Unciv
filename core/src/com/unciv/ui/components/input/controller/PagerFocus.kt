@@ -1,0 +1,73 @@
+package com.unciv.ui.components.input.controller
+
+import com.badlogic.gdx.math.Rectangle
+import com.badlogic.gdx.scenes.scene2d.Actor
+import com.badlogic.gdx.scenes.scene2d.Group
+import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane
+import com.unciv.ui.components.widgets.TabbedPager
+
+/**
+ *  Applies [TabNavigation] to the [TabbedPager] around the focus. The tab bar is the pager's public `headerScroll`; the
+ *  page is everything inside the pager's other scroll panes (its fixed header and its content). Anything else in the
+ *  pager (e.g. the Empire Overview's Close button beside the tabs) is neither.
+ */
+internal object PagerFocus {
+    private val paneRect = Rectangle()
+
+    /**
+     *  [from]'s neighbor in [direction]: a candidate, `from` itself to stay, or null to let geometry decide (not in a
+     *  pager's tab bar or page, or inside a pane that can still scroll that way).
+     */
+    fun neighbor(root: Group, candidates: FocusCandidates, from: Actor, direction: NavAction): Actor? {
+        val pager = FocusHints.pagerAround(from)
+            ?: return null
+        val fromTabBar = from.isDescendantOf(pager.headerScroll)
+        if (!fromTabBar && !isInPage(pager, from)) return null
+        if (!fromTabBar && FocusScrolling.scrollablePaneAround(from, root, direction) != null) return null
+        for (target in TabNavigation.targets(fromTabBar, direction)) {
+            val index = when (target) {
+                TabNavigation.Target.InPage -> candidates.best(from, direction, acceptActor = { isInPage(pager, it) })
+                TabNavigation.Target.PageTopLeft -> pageTopLeft(pager, candidates)
+                TabNavigation.Target.ActiveTab -> candidates.indexOf(activeTab(pager))
+                TabNavigation.Target.Geometry -> return null
+            }
+            if (index >= 0) return candidates.actors[index]
+        }
+        return from
+    }
+
+    private fun activeTab(pager: TabbedPager): Actor? =
+        if (pager.activePage < 0) null else pager.getPageButton(pager.activePage)
+
+    /** Whether [actor] lies in [pager]'s page: inside one of its scroll panes other than the tab bar. */
+    fun isInPage(pager: TabbedPager, actor: Actor): Boolean {
+        for (child in pager.children)
+            if (child is ScrollPane && child !== pager.headerScroll && actor.isDescendantOf(child)) return true
+        return false
+    }
+
+    /** The visible page candidate nearest to the page's top-left corner, or -1. */
+    private fun pageTopLeft(pager: TabbedPager, candidates: FocusCandidates): Int {
+        var left = Float.MAX_VALUE
+        var top = -Float.MAX_VALUE
+        for (child in pager.children) {
+            if (child !is ScrollPane || child === pager.headerScroll || child.actor == null) continue
+            if (child.width <= 0f || child.height <= 0f) continue
+            FocusCandidates.stageBounds(child, paneRect)
+            left = minOf(left, paneRect.x)
+            top = maxOf(top, paneRect.y + paneRect.height)
+        }
+        if (left == Float.MAX_VALUE) return -1
+        val xs = ArrayList<Float>(candidates.size)
+        val ys = ArrayList<Float>(candidates.size)
+        for (index in candidates.actors.indices) {
+            val usable = candidates.clips[index] == null && isInPage(pager, candidates.actors[index])
+            val bounds = candidates.rects[index]
+            xs.add(if (usable) bounds.x else Float.MAX_VALUE / 4)
+            ys.add(if (usable) bounds.y + bounds.height else Float.MAX_VALUE / 4)
+        }
+        val index = FocusMath.nearestIndex(xs, ys, left, top)
+        if (index < 0 || xs[index] == Float.MAX_VALUE / 4) return -1
+        return index
+    }
+}

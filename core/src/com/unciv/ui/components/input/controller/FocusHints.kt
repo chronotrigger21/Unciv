@@ -10,6 +10,7 @@ import com.unciv.ui.screens.cityscreen.CityScreen
 import com.unciv.ui.screens.civilopediascreen.CivilopediaScreen
 import com.unciv.ui.screens.diplomacyscreen.DiplomacyScreen
 import com.unciv.ui.screens.mapeditorscreen.MapEditorScreen
+import com.unciv.ui.screens.overviewscreen.EmpireOverviewScreen
 import com.unciv.ui.screens.pickerscreens.PickerScreen
 import com.unciv.ui.screens.pickerscreens.PolicyPickerScreen
 import com.unciv.ui.screens.pickerscreens.PromotionButton
@@ -195,6 +196,14 @@ object FocusHints {
         LoadGameScreen::class.java to FocusHint(
             selectOnFocus = { context, actor -> SaveScreenFocus.isSave(context as LoadOrSaveScreen, actor) },
         ),
+
+        // Empire Overview: its categories are a TabbedPager. Down from the tab bar entered the Units page in the middle of
+        // its grid, and Right from a wonder's icon jumped up to the tab bar; TabNavigation keeps the page and the tabs apart.
+        EmpireOverviewScreen::class.java to FocusHint(
+            neighbor = { context, candidates, from, direction ->
+                PagerFocus.neighbor((context as EmpireOverviewScreen).stage.root, candidates, from, direction)
+            },
+        ),
     ))
 
     fun forContext(context: Any): FocusHint = table.resolve(context.javaClass)
@@ -328,7 +337,7 @@ object FocusHints {
         return null
     }
 
-    private fun pagerAround(actor: Actor?): TabbedPager? {
+    fun pagerAround(actor: Actor?): TabbedPager? {
         var current = actor
         while (current != null) {
             if (current is TabbedPager) return current
