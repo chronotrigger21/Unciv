@@ -434,8 +434,43 @@ Per screen:
   - A screen whose remembered widget is gone now waits until it has settled (as for its default) before focusing the candidate nearest to where focus was; a focused widget already off the stage when the screen is left is remembered by its last position. Closing the nation picker had put focus on a Max Turns slider: the player rows were rebuilt, and all sat at one spot for a frame.
   - Left from the Civilopedia's entry list now stays (it jumped to a category button).
 - **Known gaps.**
-  - Overview Trades, Resources and Religion tabs untested (not available in the test save).
+  - Overview Trades, Resources and Religion tabs untested (not available in the test save). Done in session 5.
   - The nation picker's Icons mode (its swap button) has no selected entry or selection-follows-focus: entries there are portraits, not `NationTable`s. Portrait layouts of New Game and the nation picker fall back to geometry.
+
+**As built in Phase 4, session 5 (Dec 5, 2026): Victory, Multiplayer, Mods, the Overview tabs left over, HUD rough edges and the provisional defaults.** No upstream file was touched (HOOKS.md unchanged).
+
+Screens:
+- **Victory** (`VictoryScreen`): `TabNavigation` with the bottom bar (`alongBottomBar`); default = the active tab. Up from a page's top returns to it; LB/RB step tabs.
+- **Multiplayer** (`MultiplayerScreen`, `ColumnsFocus.multiplayerColumns`: the game list and the button column): `ColumnNavigation`. Default = the first game, which is also selected (activated), since Right to the game buttons needs a selection; the selection follows the focus in the list (`selectOnFocus`). Column ends reach the bottom bar.
+- **Mods** (`ModManagementScreen`, `ColumnsFocus.modColumns`: the scroll panes in its top table): `ColumnNavigation`; default = the first installed mod. A column header now sits above the column it overlaps most (`ColumnNavigation.columnUnder`, new `Target.AboveColumn`): Down from a header enters its own column, Up from a column's top reaches its header.
+- **Empire Overview Trades, Resources, Religion**: already covered by `TabNavigation`, no change. Test save `Phase4Overview` (Phase4Diplo plus a Babylon-Rome trade and Buddhism founded).
+
+HUD and other fixes (Monoco 5266):
+- **Unit panel parts are stops.** New hint field `walkInto` (`FocusCandidates.walkInto`): the navigator walks into the unit panel instead of taking it as one stop, so the prev/next arrows, unit icon, name and promotions are reachable; its X stays a stop of its own.
+- **Left/Right in the HUD move along the row** (`HudRules.isInRow`; the navigator tries the row first). Off-row targets: back to the map if there is room beside (`HudRules.EDGE_ROOM_FRACTION`, Left from a notification), else stay (Right from Next Turn no longer drops to the notifications).
+- **HUD entry from the map** prefers a larger widget nearly as near (`HudRules.largestNearlyAsNear`, `ENTRY_TIE`): Left at the unit panel's height enters on it, not on a small icon beside.
+- **Notifications never page sideways** (`FocusScrolling.canScroll` excludes `NotificationsScroll`).
+- **Religion picker**: Right from a belief slot goes to the topmost visible belief on the right (`toFirstBelief`).
+- **City screen default** is the queue's top again: `nearestToTopLeft(stage.root)` used the root's zero size and picked "Other" bottom-left.
+- New hint field `activated` (called before A activates the focus); used by the Civilopedia.
+- Checked, no change needed: Civilopedia search popup (opens on Search!, Up reaches the field), history menu (X on the back arrow), religion rename popup.
+
+#### Provisional decisions (Ben's final call pending)
+Built as Ben's provisional defaults (Monoco 5274, "Decisions Ben owes Claude"); none is final. Each is one constant in `ProvisionalDefaults.kt`, so reversing it is a one-line change:
+- **A on Next Turn needs the 0.5 s end-turn hold** (`NEXT_TURN_A_NEEDS_HOLD`): `ControllerInput.holdNextTurnWithA`, reusing Start's hold (`endTurnHoldSeconds`); releasing A early cancels.
+- **City screen: Up from the queue top and Down from Exit city stay put** (`CITY_EDGES_STAY`): `FocusHints.cityEdge`.
+- **Re-entering a city starts on the queue** (`CITY_STARTS_ON_QUEUE`): no code when true (each city is a new `CityScreen`); false is handled in `ControllerInput.switchFocusContext` (`lastCityFocus`).
+- **Civilopedia adds a history step only on A** (`CIVILOPEDIA_HISTORY_ON_A_ONLY`): `CivilopediaFocus.selectOnFocus` replaces the step a d-pad move added, `CivilopediaFocus.commit` (the hint's `activated`) keeps it.
+- **Keep the 25% map gap** (`MAP_GAP_FRACTION`): read by `HudRules.MAP_GAP_FRACTION`.
+- **Minimap A and the Main Menu version label stay as they are** (no code): A on the minimap does nothing (not a candidate); the version label remains a focus stop.
+
+Known gaps and rough edges (in Monoco 5266):
+- Victory: Down past a column's end drifts into the next column inside the page.
+- Multiplayer: Left from the game buttons goes to the nearest-row game and selects it, not the selected game.
+- Overview Religion: A on a religion icon rebuilds the page and focus jumps to the "Religions to be founded" header.
+- Civilopedia: after Back the ring stays where it was, not on the restored entry; preview moves can leave a stale forward entry in the history menu.
+- Load screen: default focus on the first save doesn't select it, so Start does nothing until a move.
+- HUD: Up from Overview goes to the top bar's faith icon.
 
 ### 7. On-screen prompts (later)
 
@@ -667,3 +702,5 @@ If the fork turns out well:
 **Dec 5, 2026 — Phase 4 sessions 1-3 committed and merged without waiting for a playtest.** Ben dropped the "no commit before playtest" rule: work is committed once it passes the tests, the compile check and the Odin checks with injected input, and merged at the end of each session; playtest findings become follow-up fixes. Phase 4 continues on `controller/phase-4`.
 
 **Dec 5, 2026 — Phase 4, session 4 (Diplomacy, Empire Overview, Save/Load, Options, New Game, Main Menu) built and tested on the Odin with injected input.** See "As built in Phase 4, session 4". Three pure tables (`SideNavigation`, `TabNavigation`, `ColumnNavigation`) cover the list/details, tabbed and column layouts; Start presses a popup's primary button; fixes for focusing a pane's whole content (crash) and for restoring focus on a screen that rebuilt its widgets. No new upstream hooks.
+
+**Dec 5, 2026 — Phase 4, session 5 (Victory, Multiplayer, Mods, remaining Overview tabs, HUD rough edges, provisional defaults) built and tested on the Odin with injected input.** See "As built in Phase 4, session 5" and its "Provisional decisions (Ben's final call pending)" list. Two new hint fields (`walkInto`, `activated`), HUD row rule, column headers. No new upstream hooks. Phase 4 merged; next: Phase 5 polish.
