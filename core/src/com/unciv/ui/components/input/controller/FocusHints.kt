@@ -5,12 +5,16 @@ import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.Group
 import com.badlogic.gdx.scenes.scene2d.ui.Button
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane
+import com.unciv.ui.components.input.ActivationTypes
+import com.unciv.ui.components.input.activate
 import com.unciv.ui.components.widgets.TabbedPager
 import com.unciv.ui.screens.cityscreen.CityScreen
 import com.unciv.ui.screens.civilopediascreen.CivilopediaScreen
 import com.unciv.ui.screens.diplomacyscreen.DiplomacyScreen
 import com.unciv.ui.screens.mainmenuscreen.MainMenuScreen
 import com.unciv.ui.screens.mapeditorscreen.MapEditorScreen
+import com.unciv.ui.screens.modmanager.ModManagementScreen
+import com.unciv.ui.screens.multiplayerscreens.MultiplayerScreen
 import com.unciv.ui.screens.newgamescreen.NationPickerPopup
 import com.unciv.ui.screens.newgamescreen.NewGameScreen
 import com.unciv.ui.popups.options.OptionsPopup
@@ -24,6 +28,7 @@ import com.unciv.ui.screens.pickerscreens.TechButton
 import com.unciv.ui.screens.pickerscreens.TechPickerScreen
 import com.unciv.ui.screens.savescreens.LoadGameScreen
 import com.unciv.ui.screens.savescreens.LoadOrSaveScreen
+import com.unciv.ui.screens.victoryscreen.VictoryScreen
 
 /**
  *  What geometry alone can't know about a screen or popup. See docs/controller/DESIGN.md, "Focus navigator".
@@ -208,6 +213,60 @@ object FocusHints {
             defaultFocus = { context, _ -> PagerFocus.activeTabUnder((context as EmpireOverviewScreen).stage.root) },
             neighbor = { context, candidates, from, direction ->
                 PagerFocus.neighbor((context as EmpireOverviewScreen).stage.root, candidates, from, direction)
+            },
+        ),
+
+        // Victory status: a TabbedPager like the Empire Overview's. It opened on Close (the first Scene2D Button), and Up
+        // from the page's top went to the Replay tab instead of the open one. Its bottom bar is a picker screen's.
+        VictoryScreen::class.java to FocusHint(
+            defaultFocus = { context, _ -> PagerFocus.activeTabUnder((context as VictoryScreen).stage.root) },
+            neighbor = { context, candidates, from, direction ->
+                val screen = context as VictoryScreen
+                alongBottomBar(screen, candidates, from, direction)
+                    ?: PagerFocus.neighbor(screen.stage.root, candidates, from, direction)
+            },
+        ),
+
+        // Multiplayer: the game list, the selected game's buttons and the general buttons are columns side by side.
+        // Geometry skipped the game's buttons (Right from a game went to "Add multiplayer game") and crossed columns at
+        // their ends (Down from "Refresh list" to "Delete save"), so they follow ColumnNavigation, as on New Game. The
+        // selection follows the focus through the list (selecting only shows the game's details and enables its
+        // buttons), so Start joins the game under the ring, as on the Load screen. Start on the first game, if any, and
+        // select it too: otherwise its buttons stayed disabled and Right skipped them.
+        MultiplayerScreen::class.java to FocusHint(
+            defaultFocus = { context, candidates ->
+                val columns = ColumnsFocus.multiplayerColumns(context as MultiplayerScreen)
+                val list = columns?.firstOrNull() as? Group
+                val first = if (list == null) null else nearestToTopLeft(list, candidates)
+                first?.activate(ActivationTypes.Tap)
+                first
+            },
+            selectOnFocus = { context, actor -> actor.parent === (context as MultiplayerScreen).gameList },
+            neighbor = { context, candidates, from, direction ->
+                val screen = context as MultiplayerScreen
+                val columns = ColumnsFocus.multiplayerColumns(screen)
+                alongBottomBar(screen, candidates, from, direction)
+                    ?: if (columns == null) null else ColumnsFocus.neighbor(screen.stage.root, columns, candidates, from, direction)
+            },
+        ),
+
+        // Mods: installed mods, downloadable mods and the selected mod's info are three scroll panes side by side, under
+        // their sort headers. Geometry skipped the info pane (Right from a downloadable mod went to "Sort and Filter")
+        // and Down from the "Current mods" header went to the next column, so they follow ColumnNavigation. Start on the
+        // first installed mod, not "Download mod from URL" (the first Scene2D Button). A selects a mod, as a tap does
+        // (a downloadable mod's info comes from the network, so the selection doesn't follow the focus). Start is
+        // Download / Delete (the PickerScreen hint); deleting asks first, and that popup defaults to Cancel.
+        ModManagementScreen::class.java to FocusHint(
+            defaultFocus = { context, candidates ->
+                val columns = ColumnsFocus.modColumns(context as ModManagementScreen)
+                val installed = columns?.firstOrNull() as? Group
+                if (installed == null) null else nearestToTopLeft(installed, candidates)
+            },
+            neighbor = { context, candidates, from, direction ->
+                val screen = context as ModManagementScreen
+                val columns = ColumnsFocus.modColumns(screen)
+                alongBottomBar(screen, candidates, from, direction)
+                    ?: if (columns == null) null else ColumnsFocus.neighbor(screen.stage.root, columns, candidates, from, direction)
             },
         ),
 
