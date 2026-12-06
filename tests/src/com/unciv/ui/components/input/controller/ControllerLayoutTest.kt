@@ -74,8 +74,8 @@ class ControllerLayoutTest {
         assertEquals(NavAction.TogglePointer, popup[PadButton.L3])
         assertEquals(NavAction.PrevTab, popup[PadButton.LB])
         assertEquals(NavAction.NextTab, popup[PadButton.RB])
-        // World-screen buttons do nothing while a popup is open
-        assertNull(popup[PadButton.Start])
+        // Start presses the popup's own main button, if any; world-screen buttons do nothing while a popup is open
+        assertEquals(NavAction.Primary, popup[PadButton.Start])
         assertNull(popup[PadButton.View])
         assertEquals(popup.size, popup.values.toSet().size)
     }
@@ -90,7 +90,7 @@ class ControllerLayoutTest {
     }
 
     @Test
-    fun screenFocusIsPopupFocusPlusStart() {
+    fun screenFocusIsPopupFocusWithStart() {
         val screen = ControllerLayout.screenFocus
         for ((button, action) in ControllerLayout.popupFocus) assertEquals(action, screen[button])
         assertEquals(NavAction.Primary, screen[PadButton.Start])

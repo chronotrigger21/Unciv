@@ -130,8 +130,11 @@ object ControllerInput {
             val focused = focus.focused
             if (container == null) modes.memory.forget(leaving)
             else {
-                if (focused != null) FocusNavigator.stageBounds(focused, rect)
-                else rect.set(Float.NaN, Float.NaN, 0f, 0f)
+                // A focused widget already off the stage (the New Game screen rebuilds a player's row as the nation
+                // picker opens) has no stage position any more: use where it last was.
+                if (focused == null) rect.set(Float.NaN, Float.NaN, 0f, 0f)
+                else if (focused.stage == null) rect.set(focus.lastCenterX, focus.lastCenterY, 0f, 0f)
+                else FocusNavigator.stageBounds(focused, rect)
                 modes.memory.remember(leaving, container, focused, rect.x + rect.width / 2, rect.y + rect.height / 2)
             }
         }

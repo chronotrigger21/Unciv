@@ -57,7 +57,9 @@ object ControllerLayout {
 
     /**
      *  Focus mode inside a popup. B is Back (closes the popup through its own Back handling, after closing an open
-     *  dropdown or ending text editing); LT/RT page the popup's scroll pane. Unlisted buttons do nothing.
+     *  dropdown or ending text editing); LT/RT page the popup's scroll pane; Start presses the popup's main button
+     *  ([FocusHint.primary], e.g. the nation picker's confirm), if it has one, and never reaches the screen behind
+     *  (End turn). Unlisted buttons do nothing.
      */
     val popupFocus: Map<PadButton, NavAction> = mapOf(
         PadButton.A to NavAction.Confirm,
@@ -72,13 +74,12 @@ object ControllerLayout {
         PadButton.LB to NavAction.PrevTab,
         PadButton.RB to NavAction.NextTab,
         PadButton.L3 to NavAction.TogglePointer,
+        PadButton.Start to NavAction.Primary,
     )
 
     /**
-     *  Focus mode on a screen other than the world map (tech tree, policies...): as in a popup, plus Start for the
-     *  screen's main button ([FocusHint.primary], e.g. "Pick"). B is Back, which closes the screen.
+     *  Focus mode on a screen other than the world map (tech tree, policies...): as in a popup, Start included (the
+     *  screen's main button, e.g. "Pick"). B is Back, which closes the screen.
      */
-    val screenFocus: Map<PadButton, NavAction> = popupFocus + mapOf(
-        PadButton.Start to NavAction.Primary,
-    )
+    val screenFocus: Map<PadButton, NavAction> = popupFocus
 }

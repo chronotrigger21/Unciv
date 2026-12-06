@@ -73,8 +73,13 @@ class FocusNavigator {
     /** Screen scope: seconds since it opened without focus. */
     private var waited = 0f
     /** Center of the last focused widget in stage coordinates, to find its neighbor if it disappears. */
-    private var lastCenterX = 0f
-    private var lastCenterY = 0f
+    var lastCenterX = 0f
+        private set
+    var lastCenterY = 0f
+        private set
+    /** Screen scope: where focus was when the screen was left, for once it has settled (NaN: use the default). */
+    private var pendingX = Float.NaN
+    private var pendingY = Float.NaN
     private val coords = Vector2()
     private val tempRect = Rectangle()
 
@@ -94,9 +99,15 @@ class FocusNavigator {
         candidates.collect(root)
         FocusDebug.dumpCandidates("open $scope ${FocusDebug.describe(root)}", candidates)
         var index = candidates.indexOf(preferred)
+        // A screen whose remembered widget is gone, or that has none, waits until it has settled (see update) before
+        // focusing the candidate nearest to where focus was, or its default: the New Game screen rebuilds its player rows
+        // after the nation picker closes, and they were all still at one spot.
+        if (scope == FocusScope.Screen && index < 0) {
+            pendingX = preferredX
+            pendingY = preferredY
+            return true
+        }
         if (index < 0 && !preferredX.isNaN()) index = candidates.nearestIndex(preferredX, preferredY)
-        // A screen picks its default once it has settled (see update)
-        if (scope == FocusScope.Screen && index < 0) return true
         if (index < 0) index = defaultIndex()
         if (index >= 0) setFocus(candidates.actors[index], scroll = true)
         if (focused == null && scope == FocusScope.Hud) {
@@ -115,6 +126,8 @@ class FocusNavigator {
         hintContext = null
         exitsToMap = false
         waited = 0f
+        pendingX = Float.NaN
+        pendingY = Float.NaN
         candidates.clear()
         candidates.excluded = null
         repeater.reset()
@@ -230,7 +243,13 @@ class FocusNavigator {
         val hadFocus = focused != null
         focused = null
         if (!hadFocus) FocusDebug.dumpCandidates("default ${FocusDebug.describe(root)}", candidates)
-        val index = if (hadFocus) candidates.nearestIndex(lastCenterX, lastCenterY) else defaultIndex()
+        val index = when {
+            hadFocus -> candidates.nearestIndex(lastCenterX, lastCenterY)
+            !pendingX.isNaN() -> candidates.nearestIndex(pendingX, pendingY)
+            else -> defaultIndex()
+        }
+        pendingX = Float.NaN
+        pendingY = Float.NaN
         if (index >= 0) setFocus(candidates.actors[index], scroll = true)
     }
 

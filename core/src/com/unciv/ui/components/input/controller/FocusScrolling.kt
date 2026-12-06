@@ -31,7 +31,9 @@ object FocusScrolling {
     private fun scrollIntoView(pane: ScrollPane, actor: Actor) {
         val content = pane.actor
             ?: return
-        if (!actor.isDescendantOf(content)) return
+        // isDescendantOf counts the actor itself, but localToAscendantCoordinates throws for it: the focus can be a pane's
+        // whole content (the nation picker's preview), which needs no scrolling anyway.
+        if (actor === content || !actor.isDescendantOf(content)) return
         actor.localToAscendantCoordinates(content, corner.set(0f, 0f))
         val left = corner.x
         val bottom = corner.y
