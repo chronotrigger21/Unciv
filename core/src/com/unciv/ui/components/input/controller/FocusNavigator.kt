@@ -95,6 +95,7 @@ class FocusNavigator {
         this.scope = scope
         hintContext = context
         candidates.excluded = excluded
+        candidates.walkInto = walkIntoFor(context)
         this.exitsToMap = exitsToMap
         candidates.collect(root)
         FocusDebug.dumpCandidates("open $scope ${FocusDebug.describe(root)}", candidates)
@@ -130,6 +131,7 @@ class FocusNavigator {
         pendingY = Float.NaN
         candidates.clear()
         candidates.excluded = null
+        candidates.walkInto = null
         repeater.reset()
         stickDirection = null
         closeAfterFrames = 0
@@ -143,6 +145,7 @@ class FocusNavigator {
     fun openFromMap(root: Group, excluded: Actor, context: Any, fromX: Float, fromY: Float, direction: NavAction, repeatDelay: Float): Boolean {
         close()
         candidates.excluded = excluded
+        candidates.walkInto = walkIntoFor(context)
         candidates.collect(root)
         val index = HudRules.entryIndex(fromX, fromY, candidates.rects, direction)
         if (index < 0) {
@@ -306,7 +309,11 @@ class FocusNavigator {
         FocusCandidates.stageBounds(current, tempRect)
         val hudFilter: ((Rectangle) -> Boolean)? = if (exitsToMap && pane == null && stage != null)
             { rect -> !HudRules.isFarSideways(tempRect, rect, direction, stage.width, stage.height) } else null
-        val best = candidates.best(current, direction, pane, hudFilter)
+        var best = -1
+        // Left / Right in the HUD: the row first (HudRules.isInRow), then anything that way, for HudRules.decide
+        if (hudFilter != null && (direction == NavAction.Left || direction == NavAction.Right))
+            best = candidates.best(current, direction, pane, { rect -> hudFilter(rect) && HudRules.isInRow(tempRect, rect) })
+        if (best < 0) best = candidates.best(current, direction, pane, hudFilter)
         if (exitsToMap && pane == null) {
             val to = if (best >= 0) candidates.rects[best] else null
             val decision = if (stage == null) HudRules.Move.ToWidget
@@ -328,6 +335,13 @@ class FocusNavigator {
         }
         // In the world HUD the largest pane would be the map itself
         else if (pane != null || !exitsToMap) FocusScrolling.page(current, root, direction)
+    }
+
+    private fun walkIntoFor(context: Any?): ((Actor) -> Boolean)? {
+        if (context == null) return null
+        val walkInto = FocusHints.forContext(context).walkInto
+            ?: return null
+        return { actor -> walkInto(context, actor) }
     }
 
     /** The [FocusHints] neighbor of [from] in [direction], if the hint names one that is a candidate. */
@@ -450,6 +464,8 @@ class FocusNavigator {
             is Slider, is UncivSlider -> return true
         }
         val paging = isPagingButton(actor)
+        val context = hintContext
+        if (context != null) FocusHints.forContext(context).activated?.invoke(context, actor)
         if (!actor.activate(ActivationTypes.Tap)) {
             actor.localToStageCoordinates(coords.set(actor.width / 2, actor.height / 2))
             tapAt(coords.x, coords.y)

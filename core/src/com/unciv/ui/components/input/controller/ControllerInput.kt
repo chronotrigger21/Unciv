@@ -16,6 +16,7 @@ import com.unciv.ui.components.input.KeyboardBinding
 import com.unciv.ui.popups.Popup
 import com.unciv.ui.popups.activePopup
 import com.unciv.ui.screens.basescreen.BaseScreen
+import com.unciv.ui.screens.cityscreen.CityScreen
 import com.unciv.ui.screens.worldscreen.WorldScreen
 import kotlin.math.roundToInt
 
@@ -136,6 +137,7 @@ object ControllerInput {
                 else if (focused.stage == null) rect.set(focus.lastCenterX, focus.lastCenterY, 0f, 0f)
                 else FocusNavigator.stageBounds(focused, rect)
                 modes.memory.remember(leaving, container, focused, rect.x + rect.width / 2, rect.y + rect.height / 2)
+                if (leaving is CityScreen) lastCityFocus.set(rect.x + rect.width / 2, rect.y + rect.height / 2)
             }
         }
         focus.close()
@@ -150,7 +152,11 @@ object ControllerInput {
         if (screen == null) return
         if (screen !is WorldScreen) {
             if (FocusHints.isPointerOnly(screen)) return
-            if (saved == null) focus.open(screen.stage.root, FocusScope.Screen, context = screen)
+            // Each city opens a new CityScreen, so it starts on its default (the queue). Provisional: with
+            // ProvisionalDefaults.CITY_STARTS_ON_QUEUE off, it starts where focus was in the last City screen instead.
+            if (saved == null && screen is CityScreen && !ProvisionalDefaults.CITY_STARTS_ON_QUEUE && !lastCityFocus.x.isNaN())
+                focus.open(screen.stage.root, FocusScope.Screen, null, lastCityFocus.x, lastCityFocus.y, context = screen)
+            else if (saved == null) focus.open(screen.stage.root, FocusScope.Screen, context = screen)
             else focus.open(screen.stage.root, FocusScope.Screen, saved.actor as? Actor, saved.centerX, saved.centerY, context = screen)
             return
         }
@@ -300,7 +306,10 @@ object ControllerInput {
         val settings = UncivGame.Current.settings.controller
         when (action) {
             NavAction.Up, NavAction.Down, NavAction.Left, NavAction.Right -> focus.press(action, settings)
-            NavAction.Confirm, NavAction.Secondary -> activateFocused(action == NavAction.Secondary)
+            NavAction.Confirm, NavAction.Secondary -> {
+                if (action == NavAction.Confirm && holdNextTurnWithA()) return
+                activateFocused(action == NavAction.Secondary)
+            }
             NavAction.Cancel -> {
                 if (focus.cancel()) return
                 if (inPopup || onScreen) pressBack()
@@ -332,6 +341,31 @@ object ControllerInput {
         // The whole HUD (d-pad from the map) stays open: B or the d-pad toward the map leaves it.
         if (!stay && focus.scope == FocusScope.Hud && !focus.exitsToMap) focus.closeSoon()
     }
+
+    /**
+     *  A on the HUD's Next Turn button when it would end the turn: start the same hold as Start's (provisional,
+     *  [ProvisionalDefaults.NEXT_TURN_A_NEEDS_HOLD]); releasing A early cancels it. Returns false to activate as usual.
+     */
+    private fun holdNextTurnWithA(): Boolean {
+        if (!ProvisionalDefaults.NEXT_TURN_A_NEEDS_HOLD) return false
+        if (focus.scope != FocusScope.Hud) return false
+        val screen = worldMapScreen()
+            ?: return false
+        if (focus.focused !== screen.nextTurnButton || !screen.nextTurnButton.isNextTurnAction()) return false
+        val endTurnHold = UncivGame.Current.settings.controller.endTurnHoldSeconds
+        if (endTurnHold <= 0f) return false
+        startOpensMenu = false
+        holdTarget = screen.nextTurnButton
+        startHold.start(endTurnHold)
+        holdingWithA = true
+        return true
+    }
+
+    /** Where focus was when the last City screen was left (stage coordinates; NaN: none yet). */
+    private val lastCityFocus = Vector2(Float.NaN, Float.NaN)
+
+    /** True while [startHold] was started by A on the Next Turn button rather than by Start. */
+    private var holdingWithA = false
 
     /** Start on a screen: its main button ([FocusHint.primary]), if it has one and it's enabled. */
     private fun pressPrimary() {
@@ -390,6 +424,10 @@ object ControllerInput {
     private fun buttonUp(button: PadButton) {
         val action = ControllerLayout.pointer[button]
             ?: return
+        if (holdingWithA && action == NavAction.Confirm) {
+            holdingWithA = false
+            startHold.cancel() // released before the hold completed (if it completed, this does nothing)
+        }
         val target = Gdx.input.inputProcessor
         when (action) {
             NavAction.Confirm -> synthesize { pointer.release(target, Input.Buttons.LEFT) }
@@ -449,12 +487,14 @@ object ControllerInput {
             return
         }
         startOpensMenu = !endsTurn
+        holdingWithA = false
         holdTarget = screen.nextTurnButton
         startHold.start(if (endsTurn) endTurnHold else MENU_HOLD_SECONDS)
     }
 
     /** Start released: a short press on a button that doesn't end the turn does its action now. */
     private fun releaseStart() {
+        if (holdingWithA) return
         if (!startHold.isHolding) return
         startHold.cancel()
         if (!startOpensMenu) return
@@ -472,6 +512,7 @@ object ControllerInput {
             return
         }
         if (!startHold.update(delta)) return
+        holdingWithA = false
         if (startOpensMenu) synthesize { screen.nextTurnButton.activate(ActivationTypes.RightClick) }
         else dispatch(screen, KeyboardBinding.NextTurn)
     }

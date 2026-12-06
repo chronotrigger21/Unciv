@@ -92,4 +92,47 @@ class HudRulesTest {
     fun overlappingNeighborsNeverExit() {
         assertEquals(HudRules.Move.ToWidget, HudRules.decide(notification, Rectangle(790f, 480f, 50f, 50f), NavAction.Left, width, height))
     }
+
+    @Test
+    fun leftAndRightStayInTheRow() {
+        // Seen on the Odin: Right from Next Turn went down to the notifications' "Production" header below it
+        val productionHeader = Rectangle(830f, 380f, 170f, 30f)
+        assertEquals(HudRules.Move.Stay, HudRules.decide(nextTurn, productionHeader, NavAction.Right, width, height))
+        assertEquals(false, HudRules.isInRow(nextTurn, productionHeader))
+        // Along a row still moves (top-bar stats side by side)
+        val nextStat = Rectangle(480f, 575f, 60f, 25f)
+        assertEquals(true, HudRules.isInRow(topBarStat, nextStat))
+        assertEquals(HudRules.Move.ToWidget, HudRules.decide(topBarStat, nextStat, NavAction.Right, width, height))
+        // Across the map still returns to it, in the row or not
+        assertEquals(HudRules.Move.ToMap, HudRules.decide(unitTable, minimap, NavAction.Right, width, height))
+        // Up / Down don't need a row
+        assertEquals(HudRules.Move.ToWidget, HudRules.decide(notification, nextTurn, NavAction.Down, width, height))
+    }
+
+    @Test
+    fun offRowLeftOrRightWithMapBesideGoesToTheMap() {
+        // Seen on the Odin: Left from a notification stayed put; the map shows to its left, the tutorial box is higher up
+        val tutorial = Rectangle(300f, 300f, 500f, 150f)
+        val belowNotification = Rectangle(800f, 455f, 190f, 40f)
+        assertEquals(HudRules.Move.ToMap, HudRules.decide(belowNotification, tutorial, NavAction.Left, width, height))
+    }
+
+    @Test
+    fun entryPrefersALargerWidgetThatIsNearlyAsNear() {
+        // Seen on the Odin (stage units): Left from the map at the unit panel's height entered on its close (X) button,
+        // 11 units further right than the "next unit" arrow
+        val close = Rectangle(254f, 81f, 30f, 30f)
+        val nextArrow = Rectangle(208f, 55f, 65f, 45f)
+        val prevArrow = Rectangle(5f, 55f, 65f, 45f)
+        assertEquals(1, HudRules.entryIndex(600f, 90f, listOf(close, nextArrow, prevArrow), NavAction.Left))
+        // The cursor just above the panel, both off line: the arrow still wins
+        assertEquals(1, HudRules.entryIndex(533f, 119f, listOf(close, nextArrow, prevArrow), NavAction.Left))
+        // Up into the top bar keeps the stat right above, even beside a wider one
+        val stat = Rectangle(420f, 570f, 40f, 25f)
+        val wideStat = Rectangle(470f, 570f, 120f, 25f)
+        assertEquals(0, HudRules.entryIndex(440f, 300f, listOf(stat, wideStat), NavAction.Up))
+        // A larger widget much further away doesn't win
+        val farPanel = Rectangle(5f, 60f, 150f, 60f)
+        assertEquals(0, HudRules.entryIndex(600f, 90f, listOf(close, farPanel), NavAction.Left))
+    }
 }

@@ -34,6 +34,20 @@ class FocusHintTableTest {
         assertNull(hint.tabs)
         assertNull(hint.readingPane)
         assertNull(hint.selectOnFocus)
+        assertNull(hint.walkInto)
+        assertNull(hint.activated)
+    }
+
+    @Test
+    fun walkIntoAndActivatedMergeLikeTheOthers() {
+        val walkInto: (Any, com.badlogic.gdx.scenes.scene2d.Actor) -> Boolean = { _, _ -> true }
+        val activated: (Any, com.badlogic.gdx.scenes.scene2d.Actor) -> Unit = { _, _ -> }
+        val merged = FocusHintTable(listOf(
+            Picker::class.java to FocusHint(walkInto = walkInto),
+            TechPicker::class.java to FocusHint(activated = activated),
+        )).resolve(TechPicker::class.java)
+        assertSame(walkInto, merged.walkInto)
+        assertSame(activated, merged.activated)
     }
 
     @Test

@@ -5,12 +5,18 @@ import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.Group
 import com.badlogic.gdx.scenes.scene2d.ui.Button
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane
+import com.badlogic.gdx.scenes.scene2d.ui.TextButton
+import com.unciv.ui.components.input.ActivationTypes
+import com.unciv.ui.components.input.activate
+import com.unciv.models.translations.tr
 import com.unciv.ui.components.widgets.TabbedPager
 import com.unciv.ui.screens.cityscreen.CityScreen
 import com.unciv.ui.screens.civilopediascreen.CivilopediaScreen
 import com.unciv.ui.screens.diplomacyscreen.DiplomacyScreen
 import com.unciv.ui.screens.mainmenuscreen.MainMenuScreen
 import com.unciv.ui.screens.mapeditorscreen.MapEditorScreen
+import com.unciv.ui.screens.modmanager.ModManagementScreen
+import com.unciv.ui.screens.multiplayerscreens.MultiplayerScreen
 import com.unciv.ui.screens.newgamescreen.NationPickerPopup
 import com.unciv.ui.screens.newgamescreen.NewGameScreen
 import com.unciv.ui.popups.options.OptionsPopup
@@ -24,6 +30,8 @@ import com.unciv.ui.screens.pickerscreens.TechButton
 import com.unciv.ui.screens.pickerscreens.TechPickerScreen
 import com.unciv.ui.screens.savescreens.LoadGameScreen
 import com.unciv.ui.screens.savescreens.LoadOrSaveScreen
+import com.unciv.ui.screens.victoryscreen.VictoryScreen
+import com.unciv.ui.screens.worldscreen.WorldScreen
 
 /**
  *  What geometry alone can't know about a screen or popup. See docs/controller/DESIGN.md, "Focus navigator".
@@ -41,6 +49,9 @@ import com.unciv.ui.screens.savescreens.LoadOrSaveScreen
  *    article), instead of the pane around the focus.
  *  @property selectOnFocus Whether a d-pad move onto [actor] also activates it, so the selection follows the focus (the
  *    Civilopedia's entry list, as its keyboard Up / Down do).
+ *  @property activated Called when A activates [actor] (the Civilopedia keeps the entry as a history step).
+ *  @property walkInto Whether [actor], which would be a candidate, is walked into instead, so the candidates inside it are
+ *    separate stops (the world screen's unit panel: its arrows, unit icon, name and promotions).
  */
 class FocusHint(
     val pointerOnly: Boolean? = null,
@@ -50,6 +61,8 @@ class FocusHint(
     val tabs: ((context: Any, forward: Boolean) -> Actor?)? = null,
     val readingPane: ((context: Any) -> ScrollPane?)? = null,
     val selectOnFocus: ((context: Any, actor: Actor) -> Boolean)? = null,
+    val walkInto: ((context: Any, actor: Actor) -> Boolean)? = null,
+    val activated: ((context: Any, actor: Actor) -> Unit)? = null,
 )
 
 /**
@@ -75,6 +88,8 @@ class FocusHintTable(entries: List<Pair<Class<*>, FocusHint>>) {
         var tabs: ((Any, Boolean) -> Actor?)? = null
         var readingPane: ((Any) -> ScrollPane?)? = null
         var selectOnFocus: ((Any, Actor) -> Boolean)? = null
+        var walkInto: ((Any, Actor) -> Boolean)? = null
+        var activated: ((Any, Actor) -> Unit)? = null
         var current: Class<*>? = type
         while (current != null) {
             val hint = byClass[current]
@@ -86,10 +101,12 @@ class FocusHintTable(entries: List<Pair<Class<*>, FocusHint>>) {
                 if (tabs == null) tabs = hint.tabs
                 if (readingPane == null) readingPane = hint.readingPane
                 if (selectOnFocus == null) selectOnFocus = hint.selectOnFocus
+                if (walkInto == null) walkInto = hint.walkInto
+                if (activated == null) activated = hint.activated
             }
             current = current.superclass
         }
-        val merged = FocusHint(pointerOnly, defaultFocus, primary, neighbor, tabs, readingPane, selectOnFocus)
+        val merged = FocusHint(pointerOnly, defaultFocus, primary, neighbor, tabs, readingPane, selectOnFocus, walkInto, activated)
         cache[type] = merged
         return merged
     }
@@ -100,6 +117,14 @@ class FocusHintTable(entries: List<Pair<Class<*>, FocusHint>>) {
  */
 object FocusHints {
     private val table = FocusHintTable(listOf(
+        // The world screen's HUD: the unit panel (bottom left) is one big tap target (it centers the map on the unit, as
+        // LB / RB do), which hid its previous / next unit arrows, the unit icon (Civilopedia), its name (rename) and
+        // promotions. Its parts are the stops instead. That also stops Left from the map entering on the panel's small
+        // close (X) button, whose height the panel's middle no longer shadows.
+        WorldScreen::class.java to FocusHint(
+            walkInto = { context, actor -> actor.parent === (context as WorldScreen).bottomUnitTable && actor !== context.bottomUnitTable.closeButton },
+        ),
+
         // Painting terrain is a pointer job, and its tabs are full of tiny brushes
         MapEditorScreen::class.java to FocusHint(pointerOnly = true),
 
@@ -143,18 +168,23 @@ object FocusHints {
         // Founding / enhancing a religion: the chosen beliefs (left) and the beliefs to choose from (right) are two
         // scroll panes side by side. After picking a belief on the right, Left goes to the next empty slot ("Choose a
         // ... belief!"), not by geometry: the slot just filled is disabled while selected, and geometry fell through
-        // to another slot or the bottom bar.
+        // to another slot or the bottom bar. Right from a slot goes to the first belief in the list (geometry picked the one
+        // nearest in line, halfway down a long list).
         ReligiousBeliefsPickerScreen::class.java to FocusHint(
             neighbor = { context, candidates, from, direction ->
                 alongBottomBar(context as PickerScreen, candidates, from, direction)
                     ?: toEmptyBeliefSlot(candidates, from, direction)
+                    ?: toFirstBelief(candidates, from, direction)
             },
         ),
 
         // The City screen opens on the construction queue (top left), where the player usually starts, rather than on
         // Stats, the first Scene2D Button. LB / RB go to the previous / next city, like the arrows beside its name.
+        // Up from the queue's top entry and Down from "Exit city" stay put rather than jump across the screen (provisional,
+        // ProvisionalDefaults.CITY_EDGES_STAY).
         CityScreen::class.java to FocusHint(
             defaultFocus = { context, candidates -> nearestToTopLeft((context as CityScreen).stage.root, candidates) },
+            neighbor = { context, candidates, from, direction -> cityEdge(context as CityScreen, candidates, from, direction) },
             tabs = { context, forward ->
                 (context as CityScreen).page(if (forward) 1 else -1)
                 null
@@ -163,12 +193,14 @@ object FocusHints {
 
         // The Civilopedia: start on the selected entry, not the first category button. LB / RB step the categories (as
         // the keyboard's Left / Right do), the entry list's selection follows the focus (as Up / Down do), and the right
-        // stick and LT / RT scroll the article wherever the focus is.
+        // stick and LT / RT scroll the article wherever the focus is. The back button's history gets a step only when A
+        // opens an entry, not for every entry the focus passes (provisional, see CivilopediaFocus.selectOnFocus).
         CivilopediaScreen::class.java to FocusHint(
             defaultFocus = { context, _ -> CivilopediaFocus.selectedEntry(context as CivilopediaScreen) },
             tabs = { context, forward -> CivilopediaFocus.stepCategory(context as CivilopediaScreen, forward) },
             readingPane = { context -> CivilopediaFocus.articlePane(context as CivilopediaScreen) },
-            selectOnFocus = { context, actor -> CivilopediaFocus.isEntry(context as CivilopediaScreen, actor) },
+            selectOnFocus = { context, actor -> CivilopediaFocus.selectOnFocus(context as CivilopediaScreen, actor) },
+            activated = { context, actor -> CivilopediaFocus.commit(context as CivilopediaScreen, actor) },
             neighbor = { context, candidates, from, direction ->
                 CivilopediaFocus.neighbor(context as CivilopediaScreen, candidates, from, direction)
             },
@@ -208,6 +240,60 @@ object FocusHints {
             defaultFocus = { context, _ -> PagerFocus.activeTabUnder((context as EmpireOverviewScreen).stage.root) },
             neighbor = { context, candidates, from, direction ->
                 PagerFocus.neighbor((context as EmpireOverviewScreen).stage.root, candidates, from, direction)
+            },
+        ),
+
+        // Victory status: a TabbedPager like the Empire Overview's. It opened on Close (the first Scene2D Button), and Up
+        // from the page's top went to the Replay tab instead of the open one. Its bottom bar is a picker screen's.
+        VictoryScreen::class.java to FocusHint(
+            defaultFocus = { context, _ -> PagerFocus.activeTabUnder((context as VictoryScreen).stage.root) },
+            neighbor = { context, candidates, from, direction ->
+                val screen = context as VictoryScreen
+                alongBottomBar(screen, candidates, from, direction)
+                    ?: PagerFocus.neighbor(screen.stage.root, candidates, from, direction)
+            },
+        ),
+
+        // Multiplayer: the game list, the selected game's buttons and the general buttons are columns side by side.
+        // Geometry skipped the game's buttons (Right from a game went to "Add multiplayer game") and crossed columns at
+        // their ends (Down from "Refresh list" to "Delete save"), so they follow ColumnNavigation, as on New Game. The
+        // selection follows the focus through the list (selecting only shows the game's details and enables its
+        // buttons), so Start joins the game under the ring, as on the Load screen. Start on the first game, if any, and
+        // select it too: otherwise its buttons stayed disabled and Right skipped them.
+        MultiplayerScreen::class.java to FocusHint(
+            defaultFocus = { context, candidates ->
+                val columns = ColumnsFocus.multiplayerColumns(context as MultiplayerScreen)
+                val list = columns?.firstOrNull() as? Group
+                val first = if (list == null) null else nearestToTopLeft(list, candidates)
+                first?.activate(ActivationTypes.Tap)
+                first
+            },
+            selectOnFocus = { context, actor -> actor.parent === (context as MultiplayerScreen).gameList },
+            neighbor = { context, candidates, from, direction ->
+                val screen = context as MultiplayerScreen
+                val columns = ColumnsFocus.multiplayerColumns(screen)
+                alongBottomBar(screen, candidates, from, direction)
+                    ?: if (columns == null) null else ColumnsFocus.neighbor(screen.stage.root, columns, candidates, from, direction)
+            },
+        ),
+
+        // Mods: installed mods, downloadable mods and the selected mod's info are three scroll panes side by side, under
+        // their sort headers. Geometry skipped the info pane (Right from a downloadable mod went to "Sort and Filter")
+        // and Down from the "Current mods" header went to the next column, so they follow ColumnNavigation. Start on the
+        // first installed mod, not "Download mod from URL" (the first Scene2D Button). A selects a mod, as a tap does
+        // (a downloadable mod's info comes from the network, so the selection doesn't follow the focus). Start is
+        // Download / Delete (the PickerScreen hint); deleting asks first, and that popup defaults to Cancel.
+        ModManagementScreen::class.java to FocusHint(
+            defaultFocus = { context, candidates ->
+                val columns = ColumnsFocus.modColumns(context as ModManagementScreen)
+                val installed = columns?.firstOrNull() as? Group
+                if (installed == null) null else nearestToTopLeft(installed, candidates)
+            },
+            neighbor = { context, candidates, from, direction ->
+                val screen = context as ModManagementScreen
+                val columns = ColumnsFocus.modColumns(screen)
+                alongBottomBar(screen, candidates, from, direction)
+                    ?: if (columns == null) null else ColumnsFocus.neighbor(screen.stage.root, columns, candidates, from, direction)
             },
         ),
 
@@ -280,6 +366,10 @@ object FocusHints {
     /** The visible candidate inside [within] whose top-left corner is nearest to [within]'s own. */
     fun nearestToTopLeft(within: Group, candidates: FocusCandidates): Actor? {
         FocusCandidates.stageBounds(within, rect)
+        // The stage's root group has no size of its own: its corner is the stage's (the City screen opened on "Other",
+        // bottom left, when the queue was empty)
+        val stage = within.stage
+        if (within.parent == null && stage != null) rect.set(0f, 0f, stage.width, stage.height)
         val xs = ArrayList<Float>(candidates.size)
         val ys = ArrayList<Float>(candidates.size)
         for (index in candidates.actors.indices) {
@@ -291,6 +381,30 @@ object FocusHints {
         val index = FocusMath.nearestIndex(xs, ys, rect.x, rect.y + rect.height)
         if (index < 0 || xs[index] == Float.MAX_VALUE / 4) return null
         return candidates.actors[index]
+    }
+
+    /**
+     *  City screen edges ([ProvisionalDefaults.CITY_EDGES_STAY]): Up from the top of the construction queue (the scroll
+     *  pane holding the default, top-left candidate) once it can't scroll up, and Down from "Exit city", stay; null
+     *  (geometry) otherwise.
+     */
+    private fun cityEdge(screen: CityScreen, candidates: FocusCandidates, from: Actor, direction: NavAction): Actor? {
+        if (!ProvisionalDefaults.CITY_EDGES_STAY) return null
+        val root = screen.stage.root
+        if (direction == NavAction.Down) {
+            val exit = from as? TextButton
+                ?: return null
+            return if (exit.parent === root && exit.text.toString() == "Exit city".tr()) from else null
+        }
+        if (direction != NavAction.Up) return null
+        val pane = FocusCandidates.scrollPanesAround(from).firstOrNull()
+            ?: return null
+        if (FocusScrolling.canScroll(pane, direction)) return null
+        val queueTop = nearestToTopLeft(root, candidates)
+            ?: return null
+        if (!queueTop.isDescendantOf(pane)) return null
+        val above = candidates.best(from, direction, pane)
+        return if (above < 0) from else null
     }
 
     /** The first visible promotion the unit can take, else the first visible promotion. */
@@ -331,12 +445,43 @@ object FocusHints {
         return if (index >= 0) candidates.actors[index] else null
     }
 
-    /** The [ScrollPane] sharing [pane]'s parent and lying left of it, if any. */
-    private fun paneBeside(pane: ScrollPane): ScrollPane? {
+    /**
+     *  Right from a pane that has another scroll pane beside it on the right (the religion picker's belief slots): the
+     *  topmost candidate in view there (the list's first belief; for a filled slot the list scrolls to its chosen belief,
+     *  which is disabled while selected, so the one at the top of the view), else the topmost one; null (plain geometry)
+     *  anywhere else.
+     */
+    private fun toFirstBelief(candidates: FocusCandidates, from: Actor, direction: NavAction): Actor? {
+        if (direction != NavAction.Right) return null
+        val pane = FocusCandidates.scrollPanesAround(from).firstOrNull()
+            ?: return null
+        val rightPane = paneBeside(pane, leftOf = false)
+            ?: return null
+        var best: Actor? = null
+        var bestTop = -Float.MAX_VALUE
+        var bestVisible = false
+        for (index in candidates.actors.indices) {
+            val actor = candidates.actors[index]
+            if (!actor.isDescendantOf(rightPane)) continue
+            val visible = candidates.clips[index] == null
+            val top = candidates.rects[index].y + candidates.rects[index].height
+            if (bestVisible && !visible) continue
+            if (visible == bestVisible && top <= bestTop) continue
+            best = actor
+            bestTop = top
+            bestVisible = visible
+        }
+        return best
+    }
+
+    /** The [ScrollPane] sharing [pane]'s parent and lying left of it ([leftOf]) or right of it, if any. */
+    private fun paneBeside(pane: ScrollPane, leftOf: Boolean = true): ScrollPane? {
         val parent = pane.parent
             ?: return null
-        for (sibling in parent.children)
-            if (sibling is ScrollPane && sibling !== pane && sibling.x < pane.x) return sibling
+        for (sibling in parent.children) {
+            if (sibling !is ScrollPane || sibling === pane) continue
+            if (if (leftOf) sibling.x < pane.x else sibling.x > pane.x) return sibling
+        }
         return null
     }
 
