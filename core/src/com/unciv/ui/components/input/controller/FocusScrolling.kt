@@ -7,6 +7,7 @@ import com.badlogic.gdx.scenes.scene2d.Group
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane
 import com.unciv.ui.components.tilegroups.TileGroupMap
 import com.unciv.ui.screens.cityscreen.CityMapHolder
+import com.unciv.ui.screens.worldscreen.NotificationsScroll
 import com.unciv.ui.screens.worldscreen.worldmap.WorldMapHolder
 
 /**
@@ -147,11 +148,15 @@ object FocusScrolling {
         return best
     }
 
+    /**
+     *  Whether [pane] can still scroll in [direction]. Never sideways for the world screen's notifications: their items
+     *  are wider than the pane, and Left inside the list paged it sideways before leaving it.
+     */
     fun canScroll(pane: ScrollPane, direction: NavAction): Boolean = when (direction) {
         NavAction.Up -> pane.isScrollY && !pane.isScrollingDisabledY && pane.scrollY > 0f
         NavAction.Down -> pane.isScrollY && !pane.isScrollingDisabledY && pane.scrollY < pane.maxY
-        NavAction.Left -> pane.isScrollX && !pane.isScrollingDisabledX && pane.scrollX > 0f
-        NavAction.Right -> pane.isScrollX && !pane.isScrollingDisabledX && pane.scrollX < pane.maxX
+        NavAction.Left -> pane.isScrollX && !pane.isScrollingDisabledX && pane.scrollX > 0f && pane !is NotificationsScroll
+        NavAction.Right -> pane.isScrollX && !pane.isScrollingDisabledX && pane.scrollX < pane.maxX && pane !is NotificationsScroll
         else -> false
     }
 }

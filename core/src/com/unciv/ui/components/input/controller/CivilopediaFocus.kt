@@ -9,7 +9,9 @@ import com.badlogic.gdx.scenes.scene2d.ui.SplitPane
 import com.badlogic.gdx.scenes.scene2d.ui.Table
 import com.unciv.ui.components.input.ActivationTypes
 import com.unciv.ui.components.input.activate
+import com.unciv.ui.screens.civilopediascreen.CivilopediaHistory
 import com.unciv.ui.screens.civilopediascreen.CivilopediaScreen
+import java.lang.ref.WeakReference
 
 /**
  *  Finds the Civilopedia's parts for its [FocusHints] without touching the screen's file: below the category bar, a
@@ -26,6 +28,34 @@ internal object CivilopediaFocus {
         for (child in table.children)
             if (child !is Button && child.color == Color.BLUE) return child
         return null
+    }
+
+    /** The entry the last d-pad move opened, on [previewScreen], while it may still be the history's current step. */
+    private var previewEntry: String? = null
+    private var previewScreen = WeakReference<CivilopediaScreen>(null)
+
+    /**
+     *  A d-pad move onto [actor]: whether to open it (the selection follows the focus through the list, as the keyboard's
+     *  Up / Down do). Opening an entry adds a history step (the back button). With
+     *  [ProvisionalDefaults.CIVILOPEDIA_HISTORY_ON_A_ONLY], a step added by the previous d-pad move is replaced instead:
+     *  the history steps back one place without navigating, so the next step prunes it. A ([commit]) keeps it.
+     */
+    fun selectOnFocus(screen: CivilopediaScreen, actor: Actor): Boolean {
+        if (!isEntry(screen, actor)) return false
+        if (!ProvisionalDefaults.CIVILOPEDIA_HISTORY_ON_A_ONLY) return true
+        val preview = previewEntry
+        val current = CivilopediaHistory.current()
+        if (previewScreen.get() === screen && preview != null && current != null && current.entry == preview)
+            CivilopediaHistory.back { } // only moves the history's position; the tap below pushes over the preview
+        previewEntry = actor.name
+        previewScreen = WeakReference(screen)
+        return true
+    }
+
+    /** A on [actor]: the entry it shows stays a history step. */
+    fun commit(screen: CivilopediaScreen, actor: Actor) {
+        if (!isEntry(screen, actor)) return
+        previewEntry = null
     }
 
     /** Whether [actor] is an entry of the list (not a sub-category header). */

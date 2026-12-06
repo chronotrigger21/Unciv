@@ -41,6 +41,8 @@ class FocusCandidates {
     val size get() = actors.size
     /** A subtree never walked, e.g. the world map holder when the whole world screen is the root (Map mode owns it). */
     var excluded: Actor? = null
+    /** Candidates walked into instead, so the candidates inside them count ([FocusHint.walkInto]). */
+    var walkInto: ((Actor) -> Boolean)? = null
 
     private val rectPool = ArrayList<Rectangle>()
     private val paneRect = Rectangle()
@@ -69,7 +71,9 @@ class FocusCandidates {
             if (child is TileGroupMap<*>) continue
             if (child === excluded) continue
             if (isCandidate(child)) {
-                add(child)
+                val into = walkInto
+                if (into != null && child is Group && into(child)) walk(child)
+                else add(child)
                 continue
             }
             if (child is Group && child.touchable != Touchable.disabled) walk(child)
