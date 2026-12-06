@@ -8,7 +8,13 @@ import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane
 import com.unciv.ui.components.widgets.TabbedPager
 import com.unciv.ui.screens.cityscreen.CityScreen
 import com.unciv.ui.screens.civilopediascreen.CivilopediaScreen
+import com.unciv.ui.screens.diplomacyscreen.DiplomacyScreen
+import com.unciv.ui.screens.mainmenuscreen.MainMenuScreen
 import com.unciv.ui.screens.mapeditorscreen.MapEditorScreen
+import com.unciv.ui.screens.newgamescreen.NationPickerPopup
+import com.unciv.ui.screens.newgamescreen.NewGameScreen
+import com.unciv.ui.popups.options.OptionsPopup
+import com.unciv.ui.screens.overviewscreen.EmpireOverviewScreen
 import com.unciv.ui.screens.pickerscreens.PickerScreen
 import com.unciv.ui.screens.pickerscreens.PolicyPickerScreen
 import com.unciv.ui.screens.pickerscreens.PromotionButton
@@ -16,6 +22,8 @@ import com.unciv.ui.screens.pickerscreens.PromotionPickerScreen
 import com.unciv.ui.screens.pickerscreens.ReligiousBeliefsPickerScreen
 import com.unciv.ui.screens.pickerscreens.TechButton
 import com.unciv.ui.screens.pickerscreens.TechPickerScreen
+import com.unciv.ui.screens.savescreens.LoadGameScreen
+import com.unciv.ui.screens.savescreens.LoadOrSaveScreen
 
 /**
  *  What geometry alone can't know about a screen or popup. See docs/controller/DESIGN.md, "Focus navigator".
@@ -165,6 +173,84 @@ object FocusHints {
                 CivilopediaFocus.neighbor(context as CivilopediaScreen, candidates, from, direction)
             },
         ),
+
+        // Diplomacy: the civ list (left) and the selected civ's diplomacy or trade table (right) are the two sides of a
+        // SplitPane, and the list runs the full height of the screen, so geometry crossed between them (Down in the trade
+        // table went to a civ). Up / Down stay on their side; Right from the list goes into the right side; Left from the
+        // right side's left edge goes back to the selected civ (SideNavigation). Start on the selected civ, if any.
+        DiplomacyScreen::class.java to FocusHint(
+            defaultFocus = { context, _ -> DiplomacyFocus.selectedCiv(context as DiplomacyScreen) },
+            neighbor = { context, candidates, from, direction ->
+                DiplomacyFocus.neighbor(context as DiplomacyScreen, candidates, from, direction)
+            },
+        ),
+
+        // Load / Save: the save list (left) and the column of buttons beside it. Geometry sent Right from the top save to
+        // the fourth button down (a wide centered button sticking out to the left), so the two sides follow
+        // SideNavigation, as on the Diplomacy screen. Start is Load / Save (the PickerScreen hint), its bottom bar too.
+        LoadOrSaveScreen::class.java to FocusHint(
+            neighbor = { context, candidates, from, direction ->
+                val screen = context as LoadOrSaveScreen
+                alongBottomBar(screen, candidates, from, direction)
+                    ?: SaveScreenFocus.neighbor(screen, candidates, from, direction)
+            },
+        ),
+        // Loading: the selection follows the focus through the list, as the keyboard's Up / Down do, so Start loads the
+        // save under the ring. Not when saving: there a selection replaces the name typed for the new save.
+        LoadGameScreen::class.java to FocusHint(
+            selectOnFocus = { context, actor -> SaveScreenFocus.isSave(context as LoadOrSaveScreen, actor) },
+        ),
+
+        // Empire Overview: its categories are a TabbedPager. Down from the tab bar entered the Units page in the middle of
+        // its grid, and Right from a wonder's icon jumped up to the tab bar; TabNavigation keeps the page and the tabs apart.
+        // Both open on the page last used, so focus starts on that page's tab, not the first one.
+        EmpireOverviewScreen::class.java to FocusHint(
+            defaultFocus = { context, _ -> PagerFocus.activeTabUnder((context as EmpireOverviewScreen).stage.root) },
+            neighbor = { context, candidates, from, direction ->
+                PagerFocus.neighbor((context as EmpireOverviewScreen).stage.root, candidates, from, direction)
+            },
+        ),
+
+        // The Options popup: a TabbedPager like the Empire Overview's. Right from a checkbox jumped up to the tab bar.
+        OptionsPopup::class.java to FocusHint(
+            defaultFocus = { context, _ -> PagerFocus.activeTabUnder(context as OptionsPopup) },
+            neighbor = { context, candidates, from, direction ->
+                PagerFocus.neighbor(context as OptionsPopup, candidates, from, direction)
+            },
+        ),
+
+        // The Main Menu: Left / Right stay among the menu buttons; geometry jumped from Resume to the "?" corner button.
+        MainMenuScreen::class.java to FocusHint(
+            neighbor = { context, candidates, from, direction ->
+                MainMenuFocus.neighbor(context as MainMenuScreen, candidates, from, direction)
+            },
+        ),
+
+        // New Game: three columns side by side (game options, map options, civilizations), each scrolling on its own.
+        // Up from the top of one went over to another, so they follow ColumnNavigation. Start on the first option (top
+        // left), not the first Scene2D Button (the "Scientific" victory checkbox halfway down).
+        NewGameScreen::class.java to FocusHint(
+            defaultFocus = { context, candidates -> nearestToTopLeft((context as NewGameScreen).topTable, candidates) },
+            neighbor = { context, candidates, from, direction ->
+                val screen = context as NewGameScreen
+                val columns = ColumnsFocus.newGameColumns(screen)
+                alongBottomBar(screen, candidates, from, direction)
+                    ?: if (columns == null) null else ColumnsFocus.neighbor(screen.stage.root, columns, candidates, from, direction)
+            },
+        ),
+
+        // New Game's nation picker: the nation list and the selected nation's details side by side. Geometry sent Left from
+        // the details to a nation halfway down the list; they follow SideNavigation, as on the Diplomacy screen. Start on
+        // the player's current nation (not the confirm button), the details follow the focus through the list (as a
+        // click on an entry does), and Start confirms, as a click on the details does.
+        NationPickerPopup::class.java to FocusHint(
+            defaultFocus = { context, _ -> NationPickerFocus.selectedEntry(context as NationPickerPopup) },
+            primary = { context -> NationPickerFocus.details(context as NationPickerPopup) },
+            selectOnFocus = { context, actor -> NationPickerFocus.isEntry(context as NationPickerPopup, actor) },
+            neighbor = { context, candidates, from, direction ->
+                NationPickerFocus.neighbor(context as NationPickerPopup, candidates, from, direction)
+            },
+        ),
     ))
 
     fun forContext(context: Any): FocusHint = table.resolve(context.javaClass)
@@ -254,10 +340,14 @@ object FocusHints {
         return null
     }
 
-    /** On a picker screen's bottom bar, Left / Right move along it (or stay at its ends); null elsewhere. */
+    /**
+     *  On a picker screen's bottom bar, Left / Right move along it (or stay at its ends) and Down stays (nothing lies
+     *  below; on New Game, Close sat 2 units lower than "Reset to defaults" and Down went across to it); null elsewhere.
+     */
     fun alongBottomBar(screen: PickerScreen, candidates: FocusCandidates, from: Actor, direction: NavAction): Actor? {
-        if (direction != NavAction.Left && direction != NavAction.Right) return null
+        if (direction == NavAction.Up) return null
         if (!from.isDescendantOf(screen.bottomTable)) return null
+        if (direction == NavAction.Down) return from
         val best = candidates.best(from, direction, screen.bottomTable)
         return if (best >= 0) candidates.actors[best] else from
     }
@@ -298,7 +388,7 @@ object FocusHints {
         return null
     }
 
-    private fun pagerAround(actor: Actor?): TabbedPager? {
+    fun pagerAround(actor: Actor?): TabbedPager? {
         var current = actor
         while (current != null) {
             if (current is TabbedPager) return current
@@ -307,7 +397,7 @@ object FocusHints {
         return null
     }
 
-    private fun firstPager(group: Group): TabbedPager? {
+    fun firstPager(group: Group): TabbedPager? {
         for (child in group.children) {
             if (!child.isVisible) continue
             if (child is TabbedPager) return child

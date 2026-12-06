@@ -416,6 +416,27 @@ Android's `FocusFinder` and browsers' spatial navigation work this way. The `Con
   - The Civilopedia's search popup, history menu (X on its back button) and the rename popup weren't tried with the controller (Phase 3 covered text fields in popups).
   - Each entry the focus passes adds a Civilopedia history entry, as keyboard Up/Down do, so the back button steps through them.
 
+**As built in Phase 4, session 4 (Dec 5, 2026): Diplomacy, Empire Overview, Save/Load, Options, New Game and the Main Menu.** Hints only; no upstream file was touched. Three small pure-logic tables, each unit-tested, cover the shared layouts:
+
+- **`SideNavigation`** (list on the left, details on the right; applied by `SplitSidesFocus`): from the left, Right goes to the right side's candidate nearest in height (`nearestRow`), Up/Down stay on the left (else anything not on the right, e.g. a bottom bar), Left stays. From the right, Left moves within the right side, else to the list's selected item, else the left side; Right stays on the right side; Up/Down go anywhere but the left. Inside a pane that can still scroll that way, Up/Down are the pane's.
+- **`TabNavigation`** (a `TabbedPager`; applied by `PagerFocus`): Down from the tab bar enters the page at its top-left (`topLeftIndex`, the vertical gap counted double); Up from the page's top goes to the active tab; Left/Right inside the page move along the row only, and page a sideways-scrolling pane if the row is empty (Options -> Automation: Right from a checkbox reached a slider further down). Default focus is the active page's tab (`activeTabUnder`), since both screens reopen on the page last used.
+- **`ColumnNavigation`** (columns side by side that scroll on their own; applied by `ColumnsFocus`): Up stays in the column, Down stays in it and past its end reaches what lies below (the bottom bar), Left/Right move along the row, else to the nearest row of the next column.
+
+Per screen:
+- **Diplomacy** (`DiplomacyFocus`): the civ list and the selected civ's table are the two widgets of a horizontal `SplitPane` -> `SideNavigation`; default = the selected civ (the list entry with a background). Tried: a major civ, city-states, the gift sub-table, a full trade, B back to the HUD.
+- **Load / Save** (`SaveScreenFocus`): the save list's column and the button column beside it -> `SideNavigation`; the selected save is the button tinted `Color.GREEN`. Loading: the selection follows the focus (`selectOnFocus`), so Start loads the save under the ring. Saving: not (a selection would replace the typed name). Tried: load, save with the default name, the overwrite confirmation (defaults to Cancel), delete.
+- **Empire Overview** and **Options**: `TabNavigation`. Tried: Overview Cities, Stats, Units (Down from the tab now enters at "Name", not "Closest city"), Politics, Wonders, Notifications; every Options page.
+- **New Game** (`ColumnsFocus.newGameColumns`: the scroll panes and the player picker in the picker's parent; portrait has expanders instead, and geometry applies): `ColumnNavigation`; default = the first option (top left). Down from the bottom bar now stays (`alongBottomBar`), and Up from it is geometry.
+- **Nation picker** (`NationPickerPopup`, `NationPickerFocus`: its two scroll panes, list then details): `SideNavigation` when they're side by side; default = the player's current nation; the details follow the focus (`selectOnFocus`); Start confirms (`primary` = the details table, which confirms when clicked). **Start now presses a popup's `primary` too** (`ControllerLayout.popupFocus`; nothing without a hint, and it still never reaches the screen behind).
+- **Main Menu** (`MainMenuFocus`): Left/Right from a menu button stay on its row (geometry jumped from Resume to the "?" corner button). The rest was already right by geometry, and it opens on Resume.
+- **Fixes found on the way (they apply everywhere):**
+  - Focusing a scroll pane's whole content (the nation picker's details) crashed: `isDescendantOf` counts the actor itself, but `localToAscendantCoordinates` throws for it. `FocusScrolling.scrollIntoView` skips that case.
+  - A screen whose remembered widget is gone now waits until it has settled (as for its default) before focusing the candidate nearest to where focus was; a focused widget already off the stage when the screen is left is remembered by its last position. Closing the nation picker had put focus on a Max Turns slider: the player rows were rebuilt, and all sat at one spot for a frame.
+  - Left from the Civilopedia's entry list now stays (it jumped to a category button).
+- **Known gaps.**
+  - Overview Trades, Resources and Religion tabs untested (not available in the test save).
+  - The nation picker's Icons mode (its swap button) has no selected entry or selection-follows-focus: entries there are portraits, not `NationTable`s. Portrait layouts of New Game and the nation picker fall back to geometry.
+
 ### 7. On-screen prompts (later)
 
 Small glyphs (A, Start, View) beside key buttons such as Next Turn and the menu, shown only while the controller is the active device. They need a handful of new PNGs added to the image atlas.
@@ -644,3 +665,5 @@ If the fork turns out well:
 **Dec 5, 2026 — Phase 4, session 3 (great person and religion pickers, Civilopedia) built and tested on the Odin with injected input.** See "As built in Phase 4, session 3". A focused widget now keeps focus when it becomes disabled (the religion pickers disable the chosen button). Hints: Left to the next empty belief slot; the Civilopedia's default, categories on LB/RB, selection following focus, the article as the right stick's pane, and Right/Left between list and article. Two new hint fields (`readingPane`, `selectOnFocus`); `tabs` returns the actor to focus. No new upstream hooks.
 
 **Dec 5, 2026 — Phase 4 sessions 1-3 committed and merged without waiting for a playtest.** Ben dropped the "no commit before playtest" rule: work is committed once it passes the tests, the compile check and the Odin checks with injected input, and merged at the end of each session; playtest findings become follow-up fixes. Phase 4 continues on `controller/phase-4`.
+
+**Dec 5, 2026 — Phase 4, session 4 (Diplomacy, Empire Overview, Save/Load, Options, New Game, Main Menu) built and tested on the Odin with injected input.** See "As built in Phase 4, session 4". Three pure tables (`SideNavigation`, `TabNavigation`, `ColumnNavigation`) cover the list/details, tabbed and column layouts; Start presses a popup's primary button; fixes for focusing a pane's whole content (crash) and for restoring focus on a screen that rebuilt its widgets. No new upstream hooks.

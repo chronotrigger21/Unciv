@@ -38,7 +38,8 @@ internal object CivilopediaFocus {
 
     /**
      *  Right from the entry list goes into the article (its link lines), or stays when it has none; Left from the article
-     *  goes back to the selected entry. Geometry let Right from an entry reach the category bar above. Null elsewhere.
+     *  goes back to the selected entry, and Left from the list stays. Geometry let Right and Left from an entry reach the
+     *  category bar above. Null elsewhere.
      */
     fun neighbor(screen: CivilopediaScreen, candidates: FocusCandidates, from: Actor, direction: NavAction): Actor? {
         val list = entryList(screen)
@@ -51,6 +52,8 @@ internal object CivilopediaFocus {
         }
         if (direction == NavAction.Left && from.isDescendantOf(article))
             return selectedEntry(screen) ?: from
+        // Nothing lies left of the list: geometry went up to the category bar
+        if (direction == NavAction.Left && from.isDescendantOf(list)) return from
         return null
     }
 
