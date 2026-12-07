@@ -2,6 +2,8 @@ package com.unciv.ui.components.input.controller
 
 import com.badlogic.gdx.math.Rectangle
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** A 1000x600 stage with a world-screen-like HUD: top bar, tech button, notifications, unit table, minimap. */
@@ -134,5 +136,18 @@ class HudRulesTest {
         // A larger widget much further away doesn't win
         val farPanel = Rectangle(5f, 60f, 150f, 60f)
         assertEquals(0, HudRules.entryIndex(600f, 90f, listOf(close, farPanel), NavAction.Left))
+    }
+
+    @Test
+    fun upAndDownSkipWidgetsInTheSameRow() {
+        // The top bar: Overview (right) and the faith icon beside it, a little taller; the turn label below the stats
+        val overview = Rectangle(1600f, 950f, 180f, 80f)
+        val faith = Rectangle(1270f, 990f, 45f, 50f)
+        assertTrue(HudRules.isSameRowVertically(overview, faith, NavAction.Up))
+        val gold = Rectangle(500f, 1010f, 40f, 40f)
+        val turn = Rectangle(740f, 960f, 230f, 40f)
+        assertFalse(HudRules.isSameRowVertically(turn, gold, NavAction.Up))
+        // Left / Right are row moves anyway
+        assertFalse(HudRules.isSameRowVertically(overview, faith, NavAction.Left))
     }
 }

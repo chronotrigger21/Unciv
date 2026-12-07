@@ -14,6 +14,7 @@ import com.unciv.ui.components.input.KeyShortcutListener
 import com.unciv.ui.components.input.activate
 import com.unciv.ui.components.input.KeyboardBinding
 import com.unciv.ui.popups.Popup
+import com.unciv.ui.popups.options.OptionsPopup
 import com.unciv.ui.popups.activePopup
 import com.unciv.ui.screens.basescreen.BaseScreen
 import com.unciv.ui.screens.cityscreen.CityScreen
@@ -129,7 +130,9 @@ object ControllerInput {
         if (leaving != null) {
             val container = focus.container
             val focused = focus.focused
-            if (container == null) modes.memory.forget(leaving)
+            if (leaving is OptionsPopup) OptionsFocus.left(leaving, focus.candidates, focused)
+            // A closed popup never comes back (a reopened one is a new instance): nothing to remember for it
+            if (container == null || (leaving is Popup && leaving.stage == null)) modes.memory.forget(leaving)
             else {
                 // A focused widget already off the stage (the New Game screen rebuilds a player's row as the nation
                 // picker opens) has no stage position any more: use where it last was.
@@ -141,6 +144,7 @@ object ControllerInput {
             }
         }
         focus.close()
+        modes.memory.prune { it is Popup && it.stage == null }
         val context: Any = popup ?: screen
             ?: return
         val saved = modes.memory.recall(context)

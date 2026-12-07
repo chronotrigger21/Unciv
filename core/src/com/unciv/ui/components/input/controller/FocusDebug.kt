@@ -31,6 +31,12 @@ object FocusDebug {
         println("UncivFocus move $direction: ${describe(from)} -> ${describe(to)} ($how)")
     }
 
+    /** Focus lost when its widget was rebuilt, and given to [to] (found [how]). */
+    fun refound(to: Actor?, how: String) {
+        if (!enabled) return
+        println("UncivFocus refound: ${describe(to)} ($how)")
+    }
+
     /** Class name and the first label's text, e.g. "TechButton 'Pottery'". */
     fun describe(actor: Actor?): String {
         if (actor == null) return "none"

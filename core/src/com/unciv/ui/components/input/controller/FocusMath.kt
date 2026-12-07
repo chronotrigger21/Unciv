@@ -1,5 +1,7 @@
 package com.unciv.ui.components.input.controller
 
+import com.badlogic.gdx.math.Rectangle
+
 /**
  *  Small pure helpers for Focus mode, unit-tested: default focus, re-finding focus, page scrolling and slider steps.
  *  See docs/controller/DESIGN.md, "Focus navigator".
@@ -82,5 +84,24 @@ object FocusMath {
         if (forward) return ((active + 1).coerceAtLeast(0) until count).toList()
         val start = if (active < 0) count - 1 else active - 1
         return (start downTo 0).toList()
+    }
+
+    /**
+     *  Up / Down from a popup's text field into a row of buttons: of the candidates in [best]'s row (overlapping it
+     *  vertically) that [isThatWay] accepts, the one with the lowest default rank ([ranks]), else [best] (also on a tie).
+     *  Down from the city rename field landed on Close, a little nearer than OK.
+     */
+    fun preferDefaultInRow(best: Int, rects: List<Rectangle>, ranks: List<Int>, isThatWay: (Int) -> Boolean): Int {
+        if (best < 0) return best
+        val row = rects[best]
+        var chosen = best
+        for (index in rects.indices) {
+            if (index == best || ranks[index] >= ranks[chosen]) continue
+            val rect = rects[index]
+            if (rect.y >= row.y + row.height || row.y >= rect.y + rect.height) continue
+            if (!isThatWay(index)) continue
+            chosen = index
+        }
+        return chosen
     }
 }
