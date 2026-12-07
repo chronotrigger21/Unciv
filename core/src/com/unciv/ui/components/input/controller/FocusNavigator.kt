@@ -149,7 +149,8 @@ class FocusNavigator {
      *  The d-pad left the map in [direction] at ([fromX], [fromY]) (stage coordinates): focus the HUD widget that way under
      *  [root], never walking [excluded] (the map). Returns false, with Focus mode off, if there's none.
      */
-    fun openFromMap(root: Group, excluded: Actor, context: Any, fromX: Float, fromY: Float, direction: NavAction, repeatDelay: Float): Boolean {
+    fun openFromMap(root: Group, excluded: Actor, context: Any, fromX: Float, fromY: Float, direction: NavAction, repeatDelay: Float,
+                    scope: FocusScope = FocusScope.Hud): Boolean {
         close()
         candidates.excluded = excluded
         candidates.walkInto = walkIntoFor(context)
@@ -160,7 +161,7 @@ class FocusNavigator {
             return false
         }
         val actor = candidates.actors[index]
-        open(root, FocusScope.Hud, actor, context = context, excluded = excluded, exitsToMap = true)
+        open(root, scope, actor, context = context, excluded = excluded, exitsToMap = scope == FocusScope.Hud)
         // A held d-pad repeats inside the HUD after the usual delay, not on the very next frame
         repeater.prime(direction, repeatDelay)
         return focused != null
@@ -470,19 +471,26 @@ class FocusNavigator {
      *  Synthesized taps go through [tapAt]. Returns true if there was one to press.
      */
     fun pressPrimary(tapAt: (stageX: Float, stageY: Float) -> Unit): Boolean {
-        val root = container
+        val actor = primaryButton()
             ?: return false
-        val context = hintContext
-            ?: return false
-        val actor = FocusHints.forContext(context).primary?.invoke(context)
-            ?: return false
-        if (actor.stage == null || !actor.isDescendantOf(root)) return false
-        if (!FocusCandidates.isShown(actor) || !FocusCandidates.isCandidate(actor)) return false
         if (!actor.activate(ActivationTypes.Tap)) {
             actor.localToStageCoordinates(coords.set(actor.width / 2, actor.height / 2))
             tapAt(coords.x, coords.y)
         }
         return true
+    }
+
+    /** The button Start would press ([FocusHint.primary]) if it's showing and enabled, else null. */
+    fun primaryButton(): Actor? {
+        val root = container
+            ?: return null
+        val context = hintContext
+            ?: return null
+        val actor = FocusHints.forContext(context).primary?.invoke(context)
+            ?: return null
+        if (actor.stage == null || !actor.isDescendantOf(root)) return null
+        if (!FocusCandidates.isShown(actor) || !FocusCandidates.isCandidate(actor)) return null
+        return actor
     }
 
     /** LT / RT: a page up or down in the scroll pane around the focus (or the root's main one). */

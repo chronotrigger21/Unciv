@@ -289,7 +289,7 @@ The mode controller derives its state from the game every frame instead of keepi
 
 ### 5. Map cursor (Map mode)
 
-- **State.** The cursor is a point in stage coordinates over the map holder. The hex under it comes from the new `WorldMapHolder.tileGroupAt(stageX, stageY)`.
+- **State.** The cursor is a point in stage coordinates over the map holder. The hex under it comes from `CursorMap.tileGroupAt(stageX, stageY)` (originally a `WorldMapHolder` hook, removed in Phase 5).
 - **Movement.** The left stick moves the cursor at a speed that scales with zoom, so it crosses roughly the same number of hexes per second at any zoom. Inside the outer 20% of the map view, extra movement scrolls the camera with `doKeyOrMousePanning` instead, like edge scrolling in an RTS.
 - **Camera.** The right stick pans with `doKeyOrMousePanning`; the cursor keeps its screen position, so its hex changes. Jumps (LB/RB, R3) center the camera with `setCenterPosition(hex, selectUnit = false)` and then put the cursor on that hex.
 - **Highlight.** The cursor adds its own hex outline actor to the tile map with `addActorToTileGroupMap` and moves it to the hovered tile group every frame. It uses a distinct tint (gold) and never touches `TileLayerOverlay`, so it can't clash with the selection highlight or the blink animation.
@@ -311,6 +311,13 @@ The mode controller derives its state from the game every frame instead of keepi
 - **Minimal focus navigator.** Y opens `FocusNavigator` on `unitActionsTable` (nothing happens if it has no buttons). D-pad or left stick moves by `SpatialScoring` (60 degree cone first, then 90; never wraps), with `DirectionRepeater` for held directions (`repeatDelay` 0.35 s, `repeatInterval` 0.09 s). A activates (`Actor.activate(Tap)`, else a synthesized tap at the center), X sends `RightClick`. Paging ("Show more" / "Back", recognized by their key bindings) stays in Focus mode, with focus re-picked after the bar rebuilds; any other action returns to the map. B or Y returns too, and any button without a Focus binding closes the bar and does its Map-mode job.
 - **Triggers (fixed after Ben's Phase 2 playtest).** LT/RT zoom worked with injected input (which always sends full travel) but not with a real finger: gdx-controllers on Android reports L2/R2 only at exactly full travel, and the desktop path updated `PadState` from the trigger axes but never fired a button press, so neither platform had working analog triggers. Now `PadState.apply` reports when a trigger axis crosses `StickMath.triggerPressed`'s thresholds (press at 0.5, release below 0.35) and `ControllerInput` treats that as LT/RT down or up. On Android, `TriggerAxisListener` in `AndroidControllerStarter.kt` (the fork's own file) reads `AXIS_LTRIGGER`/`RTRIGGER` (or `BRAKE`/`GAS`, whichever is larger) from joystick motion events and posts them as trigger axes; it is registered before the library's listener, which consumes those events, and only observes. The library's own L2/R2 events still arrive at full travel, so `ControllerInput` ignores a button-down for a button that is already down (and a button-up for one that isn't). Checked on the Odin with injected ramps: 95% and 70% pulls zoom one step, a 40% pull does nothing, a full pull still zooms exactly one step.
 - **Not yet.** The d-pad does nothing in Map mode (it moves into the HUD in Phase 4; see "As built in Phase 4"). Phase 1's Start hold-to-end-turn, View, LB/RB and LT/RT work the same in Map mode.
+
+**As built in Phase 5, session 1 (Dec 7, 2026): the map cursor on the City screen's tiles** (Ben chose the map cursor over a hex grid of d-pad stops, for the same feel as the world map).
+- **`CursorMap`** says which map a `MapCursor` works on: a `ZoomableScrollPane` (`holder`) whose actor is a `TileGroupMap` (`tileMap`), and its tile groups. For the world map these are `WorldMapHolder.tileGroups`; on the City screen the `CityMapHolder` is found among the stage's children and the tile groups are the children of the `TileGroupMap`'s click-detection layer (the City screen keeps its list private). So neither screen needs a hook, and the old `WorldMapHolder.tileGroupAt` hook is gone (HOOKS.md). The highlight is added straight to `tileMap`.
+- **Entering and leaving.** The City screen stays in Focus mode on its panels. **Y** (`ControllerLayout.cityScreenFocus`, `NavAction.CityTiles`) remembers the focus and switches to Map mode with a second cursor (`ControllerInput.cityCursor`, so the world map's cursor keeps its place) on the selected tile, else the city center. `ModeController.pick` now takes `hasMap` (the world screen, or the City screen while `inCityTiles`). **B or Y** go back to the remembered focus; the **d-pad** goes into the panels that way, as from the world map (`openFromMap` with `FocusScope.Screen`). Popups (the buy prompt) come and go without leaving the tiles, and so does the City screen being rebuilt after buying a tile. Leaving the City screen resets it.
+- **Buttons on the tiles** (`ControllerLayout.cityTiles`): **A** taps the hovered tile's citizen icon (`TileLayerMisc`'s worked icon: work or free the tile, or offer to buy a purchasable one), found as the first of `TILE_TAP_FRACTIONS` whose hit is a touchable actor in the map's layers that isn't a tile group, and falls back to tapping the tile; **X** taps the tile itself (select it: its info and Buy / Lock buttons appear beside the map). Left stick moves, right stick pans, **LT/RT** zoom (`zoomOut`/`zoomIn` on the holder; the cursor stays on its spot of the hex), **R3** centers the cursor's hex, then the city center, **L3** is the pointer. Start, View and LB/RB do nothing there.
+- **Prompts**: Y on the city center's hex while the panels have focus; A on the hovered hex on the tiles.
+- **Checked on the Odin** (Phase4Overview): Y puts the cursor on the city center; A on a purchasable tile opens the buy prompt, and B there comes back to the tiles; A on a worked tile hits its citizen icon (the result matched a real touch on the same icon); RT zooms with the cursor on its hex; Left goes to the Units row level with the cursor; Y then B returns focus to where it was; the world map's cursor and prompts work after leaving the city.
 
 ### 6. Focus navigator (Focus mode)
 
@@ -482,13 +489,23 @@ Known gaps and rough edges from Phase 4: all fixed in Phase 5, session 1 (below)
 - **FocusMemory prunes** contexts of popups that left the stage (`prune`). **Debug panel** moved to the bottom center, smaller (12 pt, 80% alpha).
 
 Still open:
-- **City screen tiles** aren't d-pad stops (L3 pointer only). Needs a design choice: a hex `GridNavigation` over the city's tiles, or the Map-mode cursor inside the City screen.
-- **Portrait layouts** of New Game and the nation picker: untested, low priority (the Odin is landscape).
+- **City screen tiles**: done the same session with the map cursor (Ben's choice); see "As built in Phase 5, session 1: the map cursor on the City screen's tiles" under section 5.
+- **Portrait layouts** of New Game and the nation picker: won't do. Ben (Dec 7): a player using a gamepad can be assumed to be in landscape.
+- **Destructive defaults**: Ben (Dec 7) confirmed the rule: focus never defaults to a red (destructive) button.
 - **Destructive-default rule** (red "negative" buttons are never the default) awaits Ben's review (Monoco 5264).
 
-### 7. On-screen prompts (later)
+### 7. On-screen prompts
 
-Small glyphs (A, Start, View) beside key buttons such as Next Turn and the menu, shown only while the controller is the active device. They need a handful of new PNGs added to the image atlas.
+Small glyphs (A, Start, View) beside key buttons such as Next Turn and the menu, shown only while the controller is the active device.
+
+**As built in Phase 5, session 1 (Dec 7, 2026; design approved by Ben the same day).** `ButtonPrompts`, drawn by `ControllerOverlay` after the focus ring; no widget is touched and no upstream file changed.
+- **Which buttons, where** (`PromptLayout`, pure and unit-tested; sides `Left`, `Right`, `Above`, `BelowStart`, `BelowEnd`, `Over`, `Corner`, `CornerStart`; Left/Right swap sides at the stage edge, Above/Below flip, everything is kept on the stage):
+  - World screen: Start on Next Turn's bottom-left corner, with "hold" on a dark backdrop when it would end the turn (a corner because the small Skip button can sit just left of it); View below the menu button. In Map mode only: Y above the unit action bar, LB / RB over the unit panel's idle-unit arrows when they're enabled.
+  - Focus mode: A on the focus ring's bottom-right corner (ring bounds, so clipped to scroll panes; skipped when the focus is Start's button); Start beside the context's main button (`FocusNavigator.primaryButton`, shared with `pressPrimary`); B beside the candidate bound to Back or Escape (a popup's Close, a screen's close or Exit city), above it if it's icon-shaped (`PromptLayout.isIconShaped`, e.g. a close X); LB / RB under the ends of the tab bar: a `TabbedPager`'s `headerScroll`, the Civilopedia's category bar, or beside the City screen's city picker (2+ cities).
+  - Glyph size: 4.5% of the stage's short side (20..56), A at 85%.
+- **When**: only while `ControllerInput.isPadInUse` (set by any pad button or a stick/trigger pushed past 0.5, cleared by real touch or mouse input, like the ring and pointer), `ControllerSettings.showPrompts` is on (default on; its switch goes in the Controller options tab), and not in Pointer mode.
+- **Art**: Kenney's "Input Prompts" (CC0, no attribution) was chosen, but kenney.nl refuses automated downloads (HTTP 403), so the current glyphs are the fork's own: simple shapes and DejaVu Sans Bold, rendered from SVG by `tools/controller/render-prompt-glyphs.mjs` into `android/assets/ControllerPrompts/xbox/` (64 px high). They load as plain `Texture`s (linear filtering, no mipmaps: the 96 px shoulder glyphs aren't a power of two), so no atlas changes. To switch to Kenney's set, drop its Xbox PNGs in with the same names (A, B, X, Y, LB, RB, LT, RT, View, Start, L3, R3, Dpad). `ButtonPrompts.glyphName` is where the A/B swap will change A and B.
+- Searches of the widget tree (Back button, tab bar, menu button, unit arrows) are cached for 0.2 s per context.
 
 ### 8. Settings
 
@@ -505,7 +522,7 @@ Small glyphs (A, Start, View) beside key buttons such as Next Turn and the menu,
 | Invert vertical axes | off |
 | Use Pointer mode on screens without focus support | on |
 | Swap A/B (Nintendo-style confirm) | off |
-| Show button prompts | on |
+| Show button prompts | on (`showPrompts`, built in Phase 5; no UI yet) |
 
 A new **Controller** options tab shows these, plus the name of the detected controller and a small test area that lights up each button as it's pressed.
 
@@ -724,3 +741,5 @@ If the fork turns out well:
 **Dec 7, 2026 — Ben's Phase 4 playtest: smooth, no major friction.** All provisional defaults confirmed (`ProvisionalDefaults` renamed `ControllerDecisions`); the end-turn hold drops to 0.35 s. Phase 5 starts on `controller/phase-5`: known rough edges, then button prompts, then the Controller options tab.
 
 **Dec 7, 2026 — Phase 5, session 1: the Phase 3/4 rough edges fixed and tested on the Odin with injected input.** See "As built in Phase 5, session 1". New hint field `refocus`; lost focus is re-found after the layout settles; text fields prefer the row's default button; sideways tab bars can be left at their edge. No new upstream hooks. City screen tiles and portrait layouts remain; button prompts proposed to Ben before building.
+
+**Dec 7, 2026 — Phase 5, session 1 (continued): on-screen button prompts and the City screen's map cursor.** Ben approved the prompt design, chose the map cursor for the City screen's tiles, confirmed the no-red-default rule and dropped portrait layouts. Both built and checked on the Odin; see section 7 and section 5's Phase 5 notes. One upstream hook fewer: `WorldMapHolder.tileGroupAt` was replaced by `CursorMap`. The prompt glyphs are interim art until Kenney's pack can be downloaded by hand.

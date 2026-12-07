@@ -11,6 +11,7 @@ enum class ControllerMode { Map, Focus, Pointer }
  *  update, so it needs no hooks and can't fall out of sync:
  *  - Any popup: Focus mode, limited to the popup.
  *  - World screen with no popup: Map mode, or Focus mode while the player is in the unit action bar (Y).
+ *  - City screen: Focus mode, or Map mode while the player is on the city's tiles ([ControllerInput] says so with `hasMap`).
  *  - Any other screen: Focus mode while the focus navigator is open on it, i.e. it has candidates and isn't
  *    [FocusHints.isPointerOnly] (the map editor); otherwise Pointer mode.
  *  - L3 forces Pointer mode until it's pressed again or the context (screen or popup) changes.
@@ -37,14 +38,14 @@ class ModeController {
     val context: Any? get() = popupRef?.get() ?: screenRef?.get()
 
     /** Call once per frame before handling input. Returns the current mode. */
-    fun update(screen: Any?, popup: Any?, isWorldScreen: Boolean, isFocusActive: Boolean): ControllerMode {
+    fun update(screen: Any?, popup: Any?, hasMap: Boolean, isFocusActive: Boolean): ControllerMode {
         contextChanged = screen !== screenRef?.get() || popup !== popupRef?.get()
         if (contextChanged) {
             screenRef = if (screen == null) null else WeakReference(screen)
             popupRef = if (popup == null) null else WeakReference(popup)
             isPointerForced = false
         }
-        mode = pick(isWorldScreen, popup != null, isPointerForced, isFocusActive)
+        mode = pick(hasMap, popup != null, isPointerForced, isFocusActive)
         return mode
     }
 
@@ -60,11 +61,12 @@ class ModeController {
     }
 
     companion object {
-        fun pick(isWorldScreen: Boolean, hasPopup: Boolean, isPointerForced: Boolean, isFocusActive: Boolean): ControllerMode {
+        /** [hasMap]: the world screen, or the City screen while its map cursor is in use. */
+        fun pick(hasMap: Boolean, hasPopup: Boolean, isPointerForced: Boolean, isFocusActive: Boolean): ControllerMode {
             if (isPointerForced) return ControllerMode.Pointer
             if (hasPopup) return ControllerMode.Focus
             if (isFocusActive) return ControllerMode.Focus
-            if (!isWorldScreen) return ControllerMode.Pointer
+            if (!hasMap) return ControllerMode.Pointer
             return ControllerMode.Map
         }
     }

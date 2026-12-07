@@ -31,4 +31,5 @@ enum class NavAction {
     UnitActions,
     /** X on the map: move or attack with the selected unit */
     MoveHere,
+    CityTiles,
 }

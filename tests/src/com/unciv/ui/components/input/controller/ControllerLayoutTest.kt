@@ -97,4 +97,20 @@ class ControllerLayoutTest {
         assertNull(screen[PadButton.View])
         assertNull(screen[PadButton.Y])
     }
+
+    @Test
+    fun cityScreenAddsYForItsTilesAndTheTilesLeaveWithBOrY() {
+        val city = ControllerLayout.cityScreenFocus
+        for ((button, action) in ControllerLayout.screenFocus) assertEquals(action, city[button])
+        assertEquals(NavAction.CityTiles, city[PadButton.Y])
+        val tiles = ControllerLayout.cityTiles
+        assertEquals(NavAction.Confirm, tiles[PadButton.A])
+        assertEquals(NavAction.Secondary, tiles[PadButton.X])
+        assertEquals(NavAction.Cancel, tiles[PadButton.B])
+        assertEquals(NavAction.Cancel, tiles[PadButton.Y])
+        assertEquals(NavAction.Left, tiles[PadButton.DpadLeft])
+        // Nothing that only makes sense on the world map
+        assertNull(tiles[PadButton.Start])
+        assertNull(tiles[PadButton.LB])
+    }
 }

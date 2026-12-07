@@ -5,7 +5,8 @@ stay predictable. Keep each hook to a few lines; if one grows, move the logic in
 `core/src/com/unciv/ui/components/input/controller/`.
 
 Files added by the fork (whole files, no merge risk) are not listed: `CLAUDE.md`, `docs/controller/*`,
-the `controller` package, `ControllerSettings.kt`, `android/res-couch/`, and controller tests.
+the `controller` package, `ControllerSettings.kt`, `android/res-couch/`, `android/assets/ControllerPrompts/`,
+`tools/controller/`, and controller tests.
 
 | File | Where | Change | Why | Phase |
 | --- | --- | --- | --- | --- |
@@ -21,4 +22,3 @@ the `controller` package, `ControllerSettings.kt`, `android/res-couch/`, and con
 | `core/src/com/unciv/ui/components/input/KeyShortcutListener.kt` | New method after `keyDown()` | `internal fun dispatch(binding)`: `activate(KeyboardBindings[binding], <the listener's vetoer>)` | Lets a pad button fire any key binding (Ctrl combos too) exactly like pressing its current key | 1 |
 | `core/src/com/unciv/ui/screens/basescreen/UncivStage.kt` | `touchDown()`, after the `mouseOverDebugImpl?.touchDown(...)` line; `mouseMoved()`, inside the wrapped lambda | `ControllerInput.onStagePointerInput()` | Real touch or mouse input hides the virtual pointer (synthesized input is ignored via `isSynthesizing`) | 1 |
 | `core/src/com/unciv/ui/screens/worldscreen/status/NextTurnButton.kt` | After `isNextUnitAction()` | `@Readonly internal fun isNextTurnAction()` | Start must be held to end the turn, so the controller needs to know whether the button would end it | 1 |
-| `core/src/com/unciv/ui/screens/worldscreen/worldmap/WorldMapHolder.kt` | After `fun addActorToTileGroupMap(...)` (+2 imports: `Vector2`, `controller.MapCursorMath`) | `internal fun tileGroupAt(stageX, stageY): WorldTileGroup?`, one expression delegating to `MapCursorMath.nearestTileGroup` over `tileGroups.values` | The map cursor needs the hex under a stage point; `tileGroupMap` and `tileGroups` lookups by position are private | 2 |
