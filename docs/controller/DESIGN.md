@@ -283,7 +283,7 @@ The mode controller derives its state from the game every frame instead of keepi
 - The right stick sends whole wheel notches (8 per second at full deflection, the first one immediately), on its dominant axis only, because `ZoomableScrollPane` zooms one step per `scrolled` call whatever the amount and treats any positive amount on either axis as "zoom out".
 - **Scroll focus.** `Stage.scrolled` goes to the stage's scroll focus (or the root), never to the actor under the mouse. Unciv's `AutoScrollPane` grabs focus on mouse *enter*, but libGDX only fires enter/exit for the mouse on desktop, so on Android the pointer's scrolling did nothing in lists. `PointerScrollFocus` therefore moves the focus, for the duration of each notch, to the nearest `ScrollPane` under the pointer that can scroll in that direction, then restores it. The event itself still goes through `Gdx.input.inputProcessor`.
 - **B** sends a Back key down/up through the input processor; every popup and screen already handles Back (`KeyShortcutListener` treats ESC and Back alike). On the world map that is `DeselectOrQuit`.
-- **Start, View, LB/RB, LT/RT** fire `NextTurn`, `Menu`, `PrevIdleButton` / `NextIdleButton`, `ZoomOut` / `ZoomIn` through `KeyShortcutListener.dispatch`, **only on the world screen with no popup open and input enabled**: dispatch fires whatever the binding's key is bound to on the current screen, and `NextTurn`'s default key N means "Start new game" on the main menu. Start does whatever the Next Turn button currently shows (Next unit, Pick a tech, Pick construction...) on a plain press; when the button would end the turn (`NextTurnButton.isNextTurnAction()`, a one-line hook) Start must be held for `ControllerSettings.endTurnHoldSeconds` (0.5 s) instead. `HoldTimer` times it, `ControllerOverlay` draws a gold bar filling along the bottom of the button, and releasing early, a popup opening or input being disabled cancels it.
+- **Start, View, LB/RB, LT/RT** fire `NextTurn`, `Menu`, `PrevIdleButton` / `NextIdleButton`, `ZoomOut` / `ZoomIn` through `KeyShortcutListener.dispatch`, **only on the world screen with no popup open and input enabled**: dispatch fires whatever the binding's key is bound to on the current screen, and `NextTurn`'s default key N means "Start new game" on the main menu. Start does whatever the Next Turn button currently shows (Next unit, Pick a tech, Pick construction...) on a plain press; when the button would end the turn (`NextTurnButton.isNextTurnAction()`, a one-line hook) Start must be held for `ControllerSettings.endTurnHoldSeconds` (0.5 s, 0.35 s since Dec 7, 2026) instead. `HoldTimer` times it, `ControllerOverlay` draws a gold bar filling along the bottom of the button, and releasing early, a popup opening or input being disabled cancels it.
 - Quirk: `WorldScreen` registers zoom on the hard-coded keys NUMPAD_ADD/SUBTRACT rather than through the `ZoomIn`/`ZoomOut` bindings, so LT/RT stop working if the player rebinds those two. Fine for now; Phase 2's map cursor can zoom through `mapHolder` directly if it matters.
 - The d-pad, Y and R3 do nothing in Phase 1.
 
@@ -455,9 +455,9 @@ HUD and other fixes (Monoco 5266):
 - New hint field `activated` (called before A activates the focus); used by the Civilopedia.
 - Checked, no change needed: Civilopedia search popup (opens on Search!, Up reaches the field), history menu (X on the back arrow), religion rename popup.
 
-#### Provisional decisions (Ben's final call pending)
-Built as Ben's provisional defaults (Monoco 5274, "Decisions Ben owes Claude"); none is final. Each is one constant in `ProvisionalDefaults.kt`, so reversing it is a one-line change:
-- **A on Next Turn needs the 0.5 s end-turn hold** (`NEXT_TURN_A_NEEDS_HOLD`): `ControllerInput.holdNextTurnWithA`, reusing Start's hold (`endTurnHoldSeconds`); releasing A early cancels.
+#### Controller decisions
+Built as provisional defaults in session 5; **Ben confirmed all of them on Dec 7, 2026** after a couple of hours of play, and shortened the end-turn hold from 0.5 s to 0.35 s (`ControllerSettings.endTurnHoldSeconds`; it applies to Start and to A). Each is one constant in `ControllerDecisions.kt`, so revisiting one is a one-line change:
+- **A on Next Turn needs the end-turn hold (0.35 s)** (`NEXT_TURN_A_NEEDS_HOLD`): `ControllerInput.holdNextTurnWithA`, reusing Start's hold (`endTurnHoldSeconds`); releasing A early cancels.
 - **City screen: Up from the queue top and Down from Exit city stay put** (`CITY_EDGES_STAY`): `FocusHints.cityEdge`.
 - **Re-entering a city starts on the queue** (`CITY_STARTS_ON_QUEUE`): no code when true (each city is a new `CityScreen`); false is handled in `ControllerInput.switchFocusContext` (`lastCityFocus`).
 - **Civilopedia adds a history step only on A** (`CIVILOPEDIA_HISTORY_ON_A_ONLY`): `CivilopediaFocus.selectOnFocus` replaces the step a d-pad move added, `CivilopediaFocus.commit` (the hint's `activated`) keeps it.
@@ -486,7 +486,7 @@ Small glyphs (A, Start, View) beside key buttons such as Next Turn and the menu,
 | Stick deadzone | 0.25 |
 | Map cursor speed | medium |
 | Pointer speed | medium |
-| Hold Start to end the turn | 0.5 s (0 = plain press) |
+| Hold Start (or A on Next Turn) to end the turn | 0.35 s (0 = plain press) |
 | Repeat delay / rate | 350 ms / 90 ms |
 | Invert vertical axes | off |
 | Use Pointer mode on screens without focus support | on |
@@ -615,7 +615,7 @@ The two biggest risks are double input on Android and the long tail of awkward s
 ### Open questions to settle by playing
 
 - **What the d-pad does on the map:** jump into the HUD (current design) or step the cursor one hex. Decide after Phase 2; keep the other as a setting.
-- ~~**Start for Next Turn:** a plain press or press-and-hold to end the turn.~~ Decided Dec 4, 2026 after the Phase 1 playtest: a short hold (0.5 s) when it would end the turn, a plain press for every other Next Turn button action.
+- ~~**Start for Next Turn:** a plain press or press-and-hold to end the turn.~~ Decided Dec 4, 2026 after the Phase 1 playtest: a short hold (0.5 s) when it would end the turn, a plain press for every other Next Turn button action. Dec 7, 2026: shortened to 0.35 s, and A on the HUD's Next Turn button needs the same hold.
 - **Hover info:** whether the tile info panel should follow the cursor or only change on A.
 - **Desktop on ARM Linux:** if you ever run the desktop build on an ARM Linux device, confirm Jamepad ships natives for it first.
 
@@ -628,6 +628,8 @@ The two biggest risks are double input on Android and the long tail of awkward s
 - `ControllerSettings.enabled` takes effect at the next start; when off, the library is never initialized.
 - Port ideas from gdx-controllerutils rather than adding it as a dependency. Its code is Apache-2.0 and Unciv is MPL-2.0; reusing ideas avoids licensing questions in any upstream PR.
 - Button-prompt art: draw simple glyphs, or use a CC0 icon pack after checking its license.
+- Focus feel (Dec 7, 2026, after Ben's Phase 4 playtest): every default in `ControllerDecisions.kt` is kept (A on Next Turn needs the hold, 25% map gap, City screen edges stay put and it opens on the queue, Civilopedia history only on A, no minimap stop, version label stays a stop); end-turn hold 0.35 s. See "Controller decisions" under the focus navigator section.
+- Phase 5 order: button prompts first, then the Controller options tab (home for the A/B swap and for turning these decisions into player options), then the rest. Known rough edges (Monoco 5264, 5266) get fixed along the way; new ones surface through Ben's play.
 
 ## Upstreaming notes (optional)
 
@@ -703,4 +705,6 @@ If the fork turns out well:
 
 **Dec 5, 2026 — Phase 4, session 4 (Diplomacy, Empire Overview, Save/Load, Options, New Game, Main Menu) built and tested on the Odin with injected input.** See "As built in Phase 4, session 4". Three pure tables (`SideNavigation`, `TabNavigation`, `ColumnNavigation`) cover the list/details, tabbed and column layouts; Start presses a popup's primary button; fixes for focusing a pane's whole content (crash) and for restoring focus on a screen that rebuilt its widgets. No new upstream hooks.
 
-**Dec 5, 2026 — Phase 4, session 5 (Victory, Multiplayer, Mods, remaining Overview tabs, HUD rough edges, provisional defaults) built and tested on the Odin with injected input.** See "As built in Phase 4, session 5" and its "Provisional decisions (Ben's final call pending)" list. Two new hint fields (`walkInto`, `activated`), HUD row rule, column headers. No new upstream hooks. Phase 4 merged; next: Phase 5 polish.
+**Dec 5, 2026 — Phase 4, session 5 (Victory, Multiplayer, Mods, remaining Overview tabs, HUD rough edges, provisional defaults) built and tested on the Odin with injected input.** See "As built in Phase 4, session 5" and its decisions list. Two new hint fields (`walkInto`, `activated`), HUD row rule, column headers. No new upstream hooks. Phase 4 merged; next: Phase 5 polish.
+
+**Dec 7, 2026 — Ben's Phase 4 playtest: smooth, no major friction.** All provisional defaults confirmed (`ProvisionalDefaults` renamed `ControllerDecisions`); the end-turn hold drops to 0.35 s. Phase 5 starts on `controller/phase-5`: known rough edges, then button prompts, then the Controller options tab.

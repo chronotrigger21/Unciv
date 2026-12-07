@@ -152,9 +152,9 @@ object ControllerInput {
         if (screen == null) return
         if (screen !is WorldScreen) {
             if (FocusHints.isPointerOnly(screen)) return
-            // Each city opens a new CityScreen, so it starts on its default (the queue). Provisional: with
-            // ProvisionalDefaults.CITY_STARTS_ON_QUEUE off, it starts where focus was in the last City screen instead.
-            if (saved == null && screen is CityScreen && !ProvisionalDefaults.CITY_STARTS_ON_QUEUE && !lastCityFocus.x.isNaN())
+            // Each city opens a new CityScreen, so it starts on its default (the queue). With
+            // ControllerDecisions.CITY_STARTS_ON_QUEUE off, it starts where focus was in the last City screen instead.
+            if (saved == null && screen is CityScreen && !ControllerDecisions.CITY_STARTS_ON_QUEUE && !lastCityFocus.x.isNaN())
                 focus.open(screen.stage.root, FocusScope.Screen, null, lastCityFocus.x, lastCityFocus.y, context = screen)
             else if (saved == null) focus.open(screen.stage.root, FocusScope.Screen, context = screen)
             else focus.open(screen.stage.root, FocusScope.Screen, saved.actor as? Actor, saved.centerX, saved.centerY, context = screen)
@@ -343,11 +343,11 @@ object ControllerInput {
     }
 
     /**
-     *  A on the HUD's Next Turn button when it would end the turn: start the same hold as Start's (provisional,
-     *  [ProvisionalDefaults.NEXT_TURN_A_NEEDS_HOLD]); releasing A early cancels it. Returns false to activate as usual.
+     *  A on the HUD's Next Turn button when it would end the turn: start the same hold as Start's
+     *  ([ControllerDecisions.NEXT_TURN_A_NEEDS_HOLD]); releasing A early cancels it. Returns false to activate as usual.
      */
     private fun holdNextTurnWithA(): Boolean {
-        if (!ProvisionalDefaults.NEXT_TURN_A_NEEDS_HOLD) return false
+        if (!ControllerDecisions.NEXT_TURN_A_NEEDS_HOLD) return false
         if (focus.scope != FocusScope.Hud) return false
         val screen = worldMapScreen()
             ?: return false

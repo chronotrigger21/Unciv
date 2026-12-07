@@ -180,8 +180,8 @@ object FocusHints {
 
         // The City screen opens on the construction queue (top left), where the player usually starts, rather than on
         // Stats, the first Scene2D Button. LB / RB go to the previous / next city, like the arrows beside its name.
-        // Up from the queue's top entry and Down from "Exit city" stay put rather than jump across the screen (provisional,
-        // ProvisionalDefaults.CITY_EDGES_STAY).
+        // Up from the queue's top entry and Down from "Exit city" stay put rather than jump across the screen
+        // (ControllerDecisions.CITY_EDGES_STAY).
         CityScreen::class.java to FocusHint(
             defaultFocus = { context, candidates -> nearestToTopLeft((context as CityScreen).stage.root, candidates) },
             neighbor = { context, candidates, from, direction -> cityEdge(context as CityScreen, candidates, from, direction) },
@@ -194,7 +194,7 @@ object FocusHints {
         // The Civilopedia: start on the selected entry, not the first category button. LB / RB step the categories (as
         // the keyboard's Left / Right do), the entry list's selection follows the focus (as Up / Down do), and the right
         // stick and LT / RT scroll the article wherever the focus is. The back button's history gets a step only when A
-        // opens an entry, not for every entry the focus passes (provisional, see CivilopediaFocus.selectOnFocus).
+        // opens an entry, not for every entry the focus passes (see CivilopediaFocus.selectOnFocus).
         CivilopediaScreen::class.java to FocusHint(
             defaultFocus = { context, _ -> CivilopediaFocus.selectedEntry(context as CivilopediaScreen) },
             tabs = { context, forward -> CivilopediaFocus.stepCategory(context as CivilopediaScreen, forward) },
@@ -384,12 +384,12 @@ object FocusHints {
     }
 
     /**
-     *  City screen edges ([ProvisionalDefaults.CITY_EDGES_STAY]): Up from the top of the construction queue (the scroll
+     *  City screen edges ([ControllerDecisions.CITY_EDGES_STAY]): Up from the top of the construction queue (the scroll
      *  pane holding the default, top-left candidate) once it can't scroll up, and Down from "Exit city", stay; null
      *  (geometry) otherwise.
      */
     private fun cityEdge(screen: CityScreen, candidates: FocusCandidates, from: Actor, direction: NavAction): Actor? {
-        if (!ProvisionalDefaults.CITY_EDGES_STAY) return null
+        if (!ControllerDecisions.CITY_EDGES_STAY) return null
         val root = screen.stage.root
         if (direction == NavAction.Down) {
             val exit = from as? TextButton
