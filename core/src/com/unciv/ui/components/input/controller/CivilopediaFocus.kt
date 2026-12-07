@@ -187,6 +187,13 @@ internal object CivilopediaFocus {
         return null
     }
 
+    /** The category buttons' bar (LB / RB step through it), or null. */
+    fun categoryBar(screen: CivilopediaScreen): Actor? {
+        var actor: Actor? = currentCategoryButton(screen.stage.root)
+        while (actor != null && actor !is ScrollPane) actor = actor.parent
+        return actor
+    }
+
     private fun currentCategoryButton(group: Group): Button? {
         for (child in group.children) {
             if (child is Button && child.color == Color.BLUE) return child

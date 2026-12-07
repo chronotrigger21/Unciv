@@ -486,9 +486,18 @@ Still open:
 - **Portrait layouts** of New Game and the nation picker: untested, low priority (the Odin is landscape).
 - **Destructive-default rule** (red "negative" buttons are never the default) awaits Ben's review (Monoco 5264).
 
-### 7. On-screen prompts (later)
+### 7. On-screen prompts
 
-Small glyphs (A, Start, View) beside key buttons such as Next Turn and the menu, shown only while the controller is the active device. They need a handful of new PNGs added to the image atlas.
+Small glyphs (A, Start, View) beside key buttons such as Next Turn and the menu, shown only while the controller is the active device.
+
+**As built in Phase 5, session 1 (Dec 7, 2026; design approved by Ben the same day).** `ButtonPrompts`, drawn by `ControllerOverlay` after the focus ring; no widget is touched and no upstream file changed.
+- **Which buttons, where** (`PromptLayout`, pure and unit-tested; sides `Left`, `Right`, `Above`, `BelowStart`, `BelowEnd`, `Over`, `Corner`, `CornerStart`; Left/Right swap sides at the stage edge, Above/Below flip, everything is kept on the stage):
+  - World screen: Start on Next Turn's bottom-left corner, with "hold" on a dark backdrop when it would end the turn (a corner because the small Skip button can sit just left of it); View below the menu button. In Map mode only: Y above the unit action bar, LB / RB over the unit panel's idle-unit arrows when they're enabled.
+  - Focus mode: A on the focus ring's bottom-right corner (ring bounds, so clipped to scroll panes; skipped when the focus is Start's button); Start beside the context's main button (`FocusNavigator.primaryButton`, shared with `pressPrimary`); B beside the candidate bound to Back or Escape (a popup's Close, a screen's close or Exit city), above it if it's icon-shaped (`PromptLayout.isIconShaped`, e.g. a close X); LB / RB under the ends of the tab bar: a `TabbedPager`'s `headerScroll`, the Civilopedia's category bar, or beside the City screen's city picker (2+ cities).
+  - Glyph size: 4.5% of the stage's short side (20..56), A at 85%.
+- **When**: only while `ControllerInput.isPadInUse` (set by any pad button or a stick/trigger pushed past 0.5, cleared by real touch or mouse input, like the ring and pointer), `ControllerSettings.showPrompts` is on (default on; its switch goes in the Controller options tab), and not in Pointer mode.
+- **Art**: Kenney's "Input Prompts" (CC0, no attribution) was chosen, but kenney.nl refuses automated downloads (HTTP 403), so the current glyphs are the fork's own: simple shapes and DejaVu Sans Bold, rendered from SVG by `tools/controller/render-prompt-glyphs.mjs` into `android/assets/ControllerPrompts/xbox/` (64 px high). They load as plain `Texture`s (linear filtering, no mipmaps: the 96 px shoulder glyphs aren't a power of two), so no atlas changes. To switch to Kenney's set, drop its Xbox PNGs in with the same names (A, B, X, Y, LB, RB, LT, RT, View, Start, L3, R3, Dpad). `ButtonPrompts.glyphName` is where the A/B swap will change A and B.
+- Searches of the widget tree (Back button, tab bar, menu button, unit arrows) are cached for 0.2 s per context.
 
 ### 8. Settings
 
@@ -505,7 +514,7 @@ Small glyphs (A, Start, View) beside key buttons such as Next Turn and the menu,
 | Invert vertical axes | off |
 | Use Pointer mode on screens without focus support | on |
 | Swap A/B (Nintendo-style confirm) | off |
-| Show button prompts | on |
+| Show button prompts | on (`showPrompts`, built in Phase 5; no UI yet) |
 
 A new **Controller** options tab shows these, plus the name of the detected controller and a small test area that lights up each button as it's pressed.
 

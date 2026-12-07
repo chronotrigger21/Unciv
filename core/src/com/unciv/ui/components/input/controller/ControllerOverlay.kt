@@ -65,7 +65,8 @@ object ControllerOverlay {
         val ringActor = if (ControllerInput.isStarted && ControllerInput.mode == ControllerMode.Focus)
             ControllerInput.focus.ringBounds(ringBounds) else null
         val showRing = ringActor != null && ringActor.stage === stage
-        if (!showPointer && !showDebug && !showHold && !showReticle && !showRing) return
+        val showPrompts = ButtonPrompts.isShown(stage)
+        if (!showPointer && !showDebug && !showHold && !showReticle && !showRing && !showPrompts) return
 
         val batch = stage.batch
         batch.projectionMatrix = stage.camera.combined
@@ -74,6 +75,7 @@ object ControllerOverlay {
         if (showHold) drawHoldBar(batch, holdTarget, ControllerInput.startHold.progress)
         if (showReticle) drawReticle(batch)
         if (showRing) drawFocusRing(batch)
+        if (showPrompts) ButtonPrompts.draw(stage, batch)
         if (showPointer) drawPointer(stage, batch)
         batch.end()
     }

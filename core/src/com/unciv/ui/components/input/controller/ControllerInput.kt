@@ -19,6 +19,7 @@ import com.unciv.ui.popups.activePopup
 import com.unciv.ui.screens.basescreen.BaseScreen
 import com.unciv.ui.screens.cityscreen.CityScreen
 import com.unciv.ui.screens.worldscreen.WorldScreen
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -67,6 +68,13 @@ object ControllerInput {
     var lastInputMillis = 0L
         private set
 
+    /**
+     *  True from the pad's last button press (or a firm stick push) until real touch or mouse input: the pad is the
+     *  device in use, so [ButtonPrompts] are shown.
+     */
+    var isPadInUse = false
+        private set
+
     private val queue = ArrayDeque<PadEvent>()
     /** Every stage calls [tick] from its act(); only the first call per frame does anything. */
     private var lastTickFrame = -1L
@@ -101,6 +109,7 @@ object ControllerInput {
     /** Called by `UncivStage` for every touch-down and mouse move. Real ones hide the pointer until the pad is used again. */
     fun onStagePointerInput() {
         if (isSynthesizing) return
+        isPadInUse = false
         pointer.hide()
         mapCursor.hide()
         focus.onRealInput()
@@ -226,6 +235,7 @@ object ControllerInput {
     }
 
     private fun noteInput(event: PadEvent) {
+        if (event !is PadEvent.AxisMoved || abs(event.value) >= PAD_IN_USE_AXIS) isPadInUse = true
         activeDevice = event.device
         lastEvent = event
         lastInputMillis = TimeUtils.millis()
@@ -552,6 +562,9 @@ object ControllerInput {
             isSynthesizing = false
         }
     }
+
+    /** A stick or trigger pushed at least this far counts as using the pad (not drift or a light touch). */
+    private const val PAD_IN_USE_AXIS = 0.5f
 
     /** Longest frame time the pointer moves for, so a stall doesn't fling it across the screen. */
     private const val MAX_DELTA = 0.1f

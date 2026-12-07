@@ -5,7 +5,8 @@ stay predictable. Keep each hook to a few lines; if one grows, move the logic in
 `core/src/com/unciv/ui/components/input/controller/`.
 
 Files added by the fork (whole files, no merge risk) are not listed: `CLAUDE.md`, `docs/controller/*`,
-the `controller` package, `ControllerSettings.kt`, `android/res-couch/`, and controller tests.
+the `controller` package, `ControllerSettings.kt`, `android/res-couch/`, `android/assets/ControllerPrompts/`,
+`tools/controller/`, and controller tests.
 
 | File | Where | Change | Why | Phase |
 | --- | --- | --- | --- | --- |

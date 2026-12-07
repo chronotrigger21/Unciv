@@ -470,19 +470,26 @@ class FocusNavigator {
      *  Synthesized taps go through [tapAt]. Returns true if there was one to press.
      */
     fun pressPrimary(tapAt: (stageX: Float, stageY: Float) -> Unit): Boolean {
-        val root = container
+        val actor = primaryButton()
             ?: return false
-        val context = hintContext
-            ?: return false
-        val actor = FocusHints.forContext(context).primary?.invoke(context)
-            ?: return false
-        if (actor.stage == null || !actor.isDescendantOf(root)) return false
-        if (!FocusCandidates.isShown(actor) || !FocusCandidates.isCandidate(actor)) return false
         if (!actor.activate(ActivationTypes.Tap)) {
             actor.localToStageCoordinates(coords.set(actor.width / 2, actor.height / 2))
             tapAt(coords.x, coords.y)
         }
         return true
+    }
+
+    /** The button Start would press ([FocusHint.primary]) if it's showing and enabled, else null. */
+    fun primaryButton(): Actor? {
+        val root = container
+            ?: return null
+        val context = hintContext
+            ?: return null
+        val actor = FocusHints.forContext(context).primary?.invoke(context)
+            ?: return null
+        if (actor.stage == null || !actor.isDescendantOf(root)) return null
+        if (!FocusCandidates.isShown(actor) || !FocusCandidates.isCandidate(actor)) return null
+        return actor
     }
 
     /** LT / RT: a page up or down in the scroll pane around the focus (or the root's main one). */

@@ -24,4 +24,7 @@ class ControllerSettings {
      *  every turn).
      */
     var endTurnHoldSeconds = 0.35f
+
+    /** Button glyphs beside the buttons the pad presses (Next Turn, the menu, a popup's main and close buttons...). */
+    var showPrompts = true
 }
