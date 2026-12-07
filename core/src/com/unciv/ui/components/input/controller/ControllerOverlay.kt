@@ -27,8 +27,8 @@ import kotlin.math.sin
  */
 object ControllerOverlay {
     private const val padding = 6f
-    private const val alpha = 0.85f
-    private const val fontSize = 14f
+    private const val alpha = 0.8f
+    private const val fontSize = 12f
 
     // Pointer radii in stage units, so the pointer follows the UI scale
     private const val pointerOuterRadius = 14f
@@ -129,7 +129,9 @@ object ControllerOverlay {
         buildDebugText()
         label.setText(sb)
         label.pack()
-        label.setPosition(padding, (stage.height - label.height) / 2)
+        // Bottom center, between the world screen's unit panel and tile info: the left edge covered the unit action bar
+        // and list screens' entries, the top center the Empire Overview's pages
+        label.setPosition((stage.width - label.width) / 2, padding)
         label.draw(batch, alpha)
     }
 

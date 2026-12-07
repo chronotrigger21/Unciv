@@ -1,5 +1,6 @@
 package com.unciv.ui.components.input.controller
 
+import com.badlogic.gdx.math.Rectangle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -75,5 +76,21 @@ class FocusMathTest {
         assertEquals(listOf(0, 1, 2), FocusMath.tabOrder(-1, 3, forward = true))
         assertEquals(listOf(2, 1, 0), FocusMath.tabOrder(-1, 3, forward = false))
         assertEquals(emptyList<Int>(), FocusMath.tabOrder(-1, 0, forward = true))
+    }
+
+    @Test
+    fun textFieldDownPrefersTheDefaultButtonInTheRowBelow() {
+        // AskTextPopup: the name field above, Close (left) and OK (right) below; geometry picked Close
+        val close = Rectangle(100f, 0f, 200f, 50f)
+        val ok = Rectangle(310f, 0f, 200f, 50f)
+        val other = Rectangle(100f, -100f, 200f, 50f) // a lower row: never chosen
+        val rects = listOf(close, ok, other)
+        val ranks = listOf(FocusMath.RANK_BUTTON, FocusMath.RANK_RETURN, FocusMath.RANK_CONFIRM)
+        assertEquals(1, FocusMath.preferDefaultInRow(0, rects, ranks) { true })
+        // OK isn't that way: geometry's choice stays
+        assertEquals(0, FocusMath.preferDefaultInRow(0, rects, ranks) { it != 1 })
+        // Equal ranks: geometry's choice stays
+        assertEquals(0, FocusMath.preferDefaultInRow(0, rects, listOf(2, 2, 2)) { true })
+        assertEquals(-1, FocusMath.preferDefaultInRow(-1, rects, ranks) { true })
     }
 }

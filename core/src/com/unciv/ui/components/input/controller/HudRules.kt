@@ -163,4 +163,18 @@ object HudRules {
      *  first): Right from the Next Turn button went down to the notifications' "Production" header below it.
      */
     fun isInRow(from: Rectangle, to: Rectangle): Boolean = from.y < to.y + to.height && to.y < from.y + from.height
+
+    /**
+     *  For Up / Down ([direction]): [to] shares a row with [from], overlapping it vertically by at least half the
+     *  shorter one's height, so it isn't "up" or "down" from it in the HUD. Up from the top bar's Overview button went to
+     *  the faith icon beside it, whose top edge is a little higher. Left / Right: always false.
+     */
+    fun isSameRowVertically(from: Rectangle, to: Rectangle, direction: NavAction): Boolean {
+        if (direction != NavAction.Up && direction != NavAction.Down) return false
+        val overlap = minOf(from.y + from.height, to.y + to.height) - maxOf(from.y, to.y)
+        return overlap >= minOf(from.height, to.height) * SAME_ROW_FRACTION
+    }
+
+    /** See [isSameRowVertically]. */
+    const val SAME_ROW_FRACTION = 0.5f
 }

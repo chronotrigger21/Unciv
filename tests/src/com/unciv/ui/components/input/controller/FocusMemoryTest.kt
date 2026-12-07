@@ -54,4 +54,16 @@ class FocusMemoryTest {
         memory.remember(popup, popup, null, Float.NaN, Float.NaN)
         assertNull(memory.recall(popup)!!.actor)
     }
+
+    @Test
+    fun pruneDropsOnlyTheContextsThatAreGone() {
+        val closedPopup = Any()
+        memory.remember(screen, unitBar, upgradeButton, 0f, 0f)
+        memory.remember(popup, popup, null, 0f, 0f)
+        memory.remember(closedPopup, closedPopup, null, 0f, 0f)
+        memory.prune { it === closedPopup }
+        assertEquals(2, memory.size)
+        assertNull(memory.recall(closedPopup))
+        assertSame(upgradeButton, memory.recall(screen)!!.actor)
+    }
 }

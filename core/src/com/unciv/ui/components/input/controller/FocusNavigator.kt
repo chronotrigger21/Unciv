@@ -15,6 +15,7 @@ import com.unciv.ui.components.input.ActorAttachments
 import com.unciv.ui.components.input.KeyboardBinding
 import com.unciv.ui.components.input.KeyboardBindings
 import com.unciv.ui.components.input.activate
+import com.unciv.ui.components.tilegroups.TileGroup
 import com.unciv.ui.components.widgets.UncivSlider
 
 /**
@@ -82,6 +83,8 @@ class FocusNavigator {
     private var pendingY = Float.NaN
     private val coords = Vector2()
     private val tempRect = Rectangle()
+    /** Seconds until the focus opened with is scrolled into view again (0: done). */
+    private var rescrollIn = 0f
 
     /**
      *  Starts Focus mode on [root]. Focus goes to [preferred] if it's a candidate, else to the candidate nearest
@@ -111,6 +114,9 @@ class FocusNavigator {
         if (index < 0 && !preferredX.isNaN()) index = candidates.nearestIndex(preferredX, preferredY)
         if (index < 0) index = defaultIndex()
         if (index >= 0) setFocus(candidates.actors[index], scroll = true)
+        // A popup that has just opened may not be laid out yet (the Options popup reopened after a new UI scale had all its
+        // widgets at one spot), so scroll the focus into view again once it has settled
+        rescrollIn = LOST_SETTLE_SECONDS
         if (focused == null && scope == FocusScope.Hud) {
             close()
             return false
@@ -136,6 +142,7 @@ class FocusNavigator {
         stickDirection = null
         closeAfterFrames = 0
         isRingVisible = true
+        rescrollIn = 0f
     }
 
     /**
@@ -205,12 +212,24 @@ class FocusNavigator {
         }
         val box = dropdown
         if (box != null && !isDropdownOpen(box)) dropdown = null
+        if (rescrollIn > 0f) {
+            rescrollIn -= delta
+            val shown = focused
+            if (rescrollIn <= 0f && shown != null && shown.stage != null) setFocus(shown, scroll = true)
+        }
 
         val current = focused
         if (current == null || !isValid(current, root)) {
             sinceCollect += delta
-            val settle = if (scope == FocusScope.Screen && current == null) SCREEN_SETTLE_SECONDS else RECOLLECT_SECONDS
-            if (current != null || sinceCollect >= settle) refocus(root)
+            // A focused widget that just went (its page or row was rebuilt) is re-found by position once the new layout
+            // has settled: on the first frame the rebuilt widgets can all sit at one spot (A on an Empire Overview
+            // religion icon put focus on the page's header)
+            val settle = when {
+                current != null -> LOST_SETTLE_SECONDS
+                scope == FocusScope.Screen -> SCREEN_SETTLE_SECONDS
+                else -> RECOLLECT_SECONDS
+            }
+            if (sinceCollect >= settle) refocus(root)
             if (focused == null && scope == FocusScope.Hud) {
                 close()
                 return
@@ -222,7 +241,7 @@ class FocusNavigator {
                     return
                 }
             }
-        }
+        } else sinceCollect = 0f
 
         val scale = StickMath.stickScale(state.axis(PadAxis.RightX), state.axis(PadAxis.RightY))
         if (scale > 0f && dropdown == null) {
@@ -246,14 +265,53 @@ class FocusNavigator {
         val hadFocus = focused != null
         focused = null
         if (!hadFocus) FocusDebug.dumpCandidates("default ${FocusDebug.describe(root)}", candidates)
-        val index = when {
-            hadFocus -> candidates.nearestIndex(lastCenterX, lastCenterY)
-            !pendingX.isNaN() -> candidates.nearestIndex(pendingX, pendingY)
-            else -> defaultIndex()
-        }
+        val x = if (hadFocus) lastCenterX else pendingX
+        val y = if (hadFocus) lastCenterY else pendingY
         pendingX = Float.NaN
         pendingY = Float.NaN
+        if (x.isNaN()) {
+            val index = defaultIndex()
+            if (index >= 0) setFocus(candidates.actors[index], scroll = true)
+            return
+        }
+        var index = candidates.indexOf(hintedRefocus(x, y))
+        if (index < 0) {
+            // The rebuilt widget at the same spot, even disabled: the Empire Overview's religion icons are rebuilt with the
+            // chosen one disabled, and focus jumped to the page's header (as with "disabled focus stays" in isValid)
+            val same = widgetAt(root, x, y)
+            if (same != null) {
+                FocusDebug.refound(same, "same spot")
+                setFocus(same, scroll = true)
+                return
+            }
+            index = candidates.nearestIndex(x, y)
+        }
         if (index >= 0) setFocus(candidates.actors[index], scroll = true)
+    }
+
+    /**
+     *  The widget that could take focus (disabled or not) under ([x], [y]) in stage coordinates, inside [root] and not in
+     *  the excluded subtree, or null.
+     */
+    private fun widgetAt(root: Group, x: Float, y: Float): Actor? {
+        val stage = root.stage
+            ?: return null
+        var actor: Actor? = stage.hit(x, y, false)
+        while (actor != null && actor !== root && !FocusCandidates.isCandidate(actor, allowDisabled = true)) actor = actor.parent
+        if (actor == null || actor === root || !actor.isDescendantOf(root)) return null
+        val excluded = candidates.excluded
+        if (excluded != null && actor.isDescendantOf(excluded)) return null
+        if (actor is TileGroup) return null
+        val into = candidates.walkInto
+        if (into != null && into(actor)) return null // walked into, never a stop itself (the unit panel)
+        return if (FocusCandidates.isShown(actor)) actor else null
+    }
+
+    /** The context's [FocusHint.refocus] for focus lost at ([x], [y]), if any. */
+    private fun hintedRefocus(x: Float, y: Float): Actor? {
+        val context = hintContext
+            ?: return null
+        return FocusHints.forContext(context).refocus?.invoke(context, candidates, x, y)
     }
 
     private fun isValid(actor: Actor, root: Group): Boolean =
@@ -287,7 +345,7 @@ class FocusNavigator {
             return
         }
         val current = focused
-        if (current == null) {
+        if (current == null || !isValid(current, root)) {
             refocus(root)
             return
         }
@@ -307,13 +365,22 @@ class FocusNavigator {
         val pane = FocusScrolling.scrollablePaneAround(current, root, direction)
         val stage = root.stage
         FocusCandidates.stageBounds(current, tempRect)
+        val outOfBar = if (pane == null) null else outOfSidewaysBar(current, pane, direction)
+        if (outOfBar != null) {
+            FocusDebug.move(direction, current, outOfBar, "out of the bar")
+            setFocus(outOfBar, scroll = true)
+            return
+        }
         val hudFilter: ((Rectangle) -> Boolean)? = if (exitsToMap && pane == null && stage != null)
-            { rect -> !HudRules.isFarSideways(tempRect, rect, direction, stage.width, stage.height) } else null
+            { rect -> !HudRules.isFarSideways(tempRect, rect, direction, stage.width, stage.height) && !HudRules.isSameRowVertically(tempRect, rect, direction) }
+            else null
         var best = -1
         // Left / Right in the HUD: the row first (HudRules.isInRow), then anything that way, for HudRules.decide
         if (hudFilter != null && (direction == NavAction.Left || direction == NavAction.Right))
             best = candidates.best(current, direction, pane, { rect -> hudFilter(rect) && HudRules.isInRow(tempRect, rect) })
         if (best < 0) best = candidates.best(current, direction, pane, hudFilter)
+        if (scope == FocusScope.Popup && current is TextField && (direction == NavAction.Up || direction == NavAction.Down))
+            best = preferDefaultInRow(best, direction)
         if (exitsToMap && pane == null) {
             val to = if (best >= 0) candidates.rects[best] else null
             val decision = if (stage == null) HudRules.Move.ToWidget
@@ -335,6 +402,31 @@ class FocusNavigator {
         }
         // In the world HUD the largest pane would be the map itself
         else if (pane != null || !exitsToMap) FocusScrolling.page(current, root, direction)
+    }
+
+    /**
+     *  Left / Right in a bar that only scrolls sideways (a tab bar), at the edge of its view: the widget beside the bar in
+     *  the same row (Options' close button, the Civilopedia's back, search and close buttons), if there is one, rather than
+     *  the next tab hidden past the edge. Those were reachable only after the last tab; LB / RB still step through the
+     *  tabs. Null when a visible widget in the bar lies that way, or nothing beside it.
+     */
+    private fun outOfSidewaysBar(current: Actor, pane: ScrollPane, direction: NavAction): Actor? {
+        if (direction != NavAction.Left && direction != NavAction.Right) return null
+        if (pane.isScrollY) return null
+        val visibleNext = candidates.best(current, direction, pane, acceptActor = { actor -> candidates.clips[candidates.indexOf(actor)] == null })
+        if (visibleNext >= 0) return null
+        val beside = candidates.best(current, direction, accept = { rect -> HudRules.isInRow(tempRect, rect) },
+            acceptActor = { actor -> !actor.isDescendantOf(pane) })
+        return if (beside >= 0) candidates.actors[beside] else null
+    }
+
+    /** Up / Down from a text field into a button row: the row's default button ([FocusMath.preferDefaultInRow]). */
+    private fun preferDefaultInRow(best: Int, direction: NavAction): Int {
+        val ranks = ArrayList<Int>(candidates.size)
+        for (index in candidates.actors.indices) ranks.add(FocusCandidates.defaultRank(candidates.actors[index]))
+        return FocusMath.preferDefaultInRow(best, candidates.rects, ranks) { index ->
+            candidates.clips[index] == null && SpatialScoring.score(tempRect, candidates.rects[index], direction) >= 0f
+        }
     }
 
     private fun walkIntoFor(context: Any?): ((Actor) -> Boolean)? {
@@ -622,6 +714,7 @@ class FocusNavigator {
         }
         val actor = focused
             ?: return null
+        if (actor.stage == null) return null // gone, about to be re-found
         FocusCandidates.stageBounds(actor, out)
         return if (clipToPanes(actor, out)) actor else null
     }
@@ -648,6 +741,8 @@ class FocusNavigator {
     companion object {
         /** How often a popup still waiting for focusable content is walked again. */
         const val RECOLLECT_SECONDS = 0.25f
+        /** A focused widget that was removed is re-found after this long, once the rebuilt layout has settled. */
+        const val LOST_SETTLE_SECONDS = 0.1f
         /** A new screen picks its default focus after this long, once it has scrolled to its starting point. */
         const val SCREEN_SETTLE_SECONDS = 0.15f
         /** A screen with no candidates for this long falls back to Pointer mode. */

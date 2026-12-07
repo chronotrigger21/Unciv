@@ -38,5 +38,11 @@ class FocusMemory {
         return entry
     }
 
+    /** Drops every context [isGone] says is gone for good (a closed popup), so the debug panel's count stays honest. */
+    fun prune(isGone: (Any) -> Boolean) {
+        val iterator = entries.keys.iterator()
+        while (iterator.hasNext()) if (isGone(iterator.next())) iterator.remove()
+    }
+
     val size get() = entries.size
 }

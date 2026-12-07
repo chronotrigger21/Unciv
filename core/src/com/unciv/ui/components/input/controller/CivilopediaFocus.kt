@@ -1,6 +1,10 @@
 package com.unciv.ui.components.input.controller
 
 import com.badlogic.gdx.graphics.Color
+import com.badlogic.gdx.math.Rectangle
+import com.unciv.ui.components.input.ActorAttachments
+import com.unciv.ui.components.input.KeyboardBinding
+import com.unciv.ui.components.input.KeyboardBindings
 import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.Group
 import com.badlogic.gdx.scenes.scene2d.ui.Button
@@ -45,18 +49,70 @@ internal object CivilopediaFocus {
         if (!ControllerDecisions.CIVILOPEDIA_HISTORY_ON_A_ONLY) return true
         val preview = previewEntry
         val current = CivilopediaHistory.current()
-        if (previewScreen.get() === screen && preview != null && current != null && current.entry == preview)
-            CivilopediaHistory.back { } // only moves the history's position; the tap below pushes over the preview
-        previewEntry = actor.name
+        if (previewScreen.get() === screen && preview != null && current != null && current.entry == preview) {
+            CivilopediaHistory.back { } // only moves the history's position; the tap below pushes over the preview...
+            // ... unless it opens the entry now current (back where focus started), which pushes nothing: drop the preview
+            removeFrom(CivilopediaHistory.position + 1)
+        }
+        // Back on an entry that is already a step (opened with A, or where focus started): the tap pushes nothing, so it
+        // isn't a preview, and the next move must not drop it
+        previewEntry = if (CivilopediaHistory.current()?.entry == actor.name) null else actor.name
         previewScreen = WeakReference(screen)
         return true
     }
 
-    /** A on [actor]: the entry it shows stays a history step. */
+    /**
+     *  A on [actor]: the entry it shows stays a history step. A on the back button while the current step is an entry the
+     *  d-pad only passed through: that step is dropped first, so Back returns to the last entry opened with A and leaves
+     *  no stale forward step in the history menu (it showed "Contact Me" after moving through it).
+     */
     fun commit(screen: CivilopediaScreen, actor: Actor) {
+        if (isBackButton(actor)) {
+            dropPreview(screen)
+            return
+        }
         if (!isEntry(screen, actor)) return
         previewEntry = null
     }
+
+    private fun isBackButton(actor: Actor): Boolean {
+        val shortcuts = ActorAttachments.getOrNull(actor)?.keyShortcuts
+            ?: return false
+        return KeyboardBindings[KeyboardBinding.PediaHistory] in shortcuts
+    }
+
+    /** Removes the current history step if it is the last one and only a d-pad preview (see [selectOnFocus]). */
+    private fun dropPreview(screen: CivilopediaScreen) {
+        val preview = previewEntry
+        previewEntry = null
+        if (!ControllerDecisions.CIVILOPEDIA_HISTORY_ON_A_ONLY || preview == null || previewScreen.get() !== screen) return
+        val current = CivilopediaHistory.current()
+        if (current == null || current.entry != preview || CivilopediaHistory.position == 0) return
+        // A preview is always the last step; Back then goes from the (now missing) position to the one before
+        removeFrom(CivilopediaHistory.position)
+    }
+
+    /** Removes the history steps from [first] on (the history's iterator is its stack's). */
+    private fun removeFrom(first: Int) {
+        val iterator = CivilopediaHistory.iterator()
+        var index = 0
+        while (iterator.hasNext()) {
+            iterator.next()
+            if (index >= first) iterator.remove()
+            index++
+        }
+    }
+
+    /** The selected entry, if ([x], [y]) (stage coordinates) lies inside the entry list; null otherwise. */
+    fun selectedEntryIfInList(screen: CivilopediaScreen, x: Float, y: Float): Actor? {
+        val list = entryList(screen)
+            ?: return null
+        FocusCandidates.stageBounds(list, listRect)
+        if (!listRect.contains(x, y)) return null
+        return selectedEntry(screen)
+    }
+
+    private val listRect = Rectangle()
 
     /** Whether [actor] is an entry of the list (not a sub-category header). */
     fun isEntry(screen: CivilopediaScreen, actor: Actor): Boolean {
