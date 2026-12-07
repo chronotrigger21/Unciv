@@ -61,7 +61,7 @@ object ControllerOverlay {
         val holdTarget = ControllerInput.holdTarget
         val showHold = ControllerInput.startHold.isHolding && holdTarget != null && holdTarget.stage === stage
         val showReticle = ControllerInput.isStarted && ControllerInput.mode == ControllerMode.Map
-            && ControllerInput.mapCursor.isVisible && UncivGame.Current.worldScreen?.stage === stage
+            && ControllerInput.activeMapCursor.isVisible && UncivGame.Current.screen?.stage === stage
         val ringActor = if (ControllerInput.isStarted && ControllerInput.mode == ControllerMode.Focus)
             ControllerInput.focus.ringBounds(ringBounds) else null
         val showRing = ringActor != null && ringActor.stage === stage
@@ -82,7 +82,7 @@ object ControllerOverlay {
 
     /** A small dot at the map cursor's exact point; the hex outline shows the hovered hex. */
     private fun drawReticle(batch: Batch) {
-        val cursor = ControllerInput.mapCursor
+        val cursor = ControllerInput.activeMapCursor
         pointerPosition.set(cursor.x, cursor.y)
         val circle = ImageGetter.getCircleDrawable()
         drawDisc(batch, circle, reticleOuterRadius, pointerOutlineColor)
@@ -205,7 +205,7 @@ object ControllerOverlay {
 
         sb.append("\nMode: ").append(ControllerInput.mode.name)
         if (ControllerInput.modes.isPointerForced) sb.append(" (L3)")
-        val cursor = ControllerInput.mapCursor
+        val cursor = ControllerInput.activeMapCursor
         sb.append("\nMap cursor: ").append(cursor.x.toInt()).append(", ").append(cursor.y.toInt())
         sb.append(if (cursor.isVisible) " shown" else " hidden")
         val hovered = cursor.hovered

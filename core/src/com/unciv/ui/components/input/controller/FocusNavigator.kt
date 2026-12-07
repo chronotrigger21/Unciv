@@ -149,7 +149,8 @@ class FocusNavigator {
      *  The d-pad left the map in [direction] at ([fromX], [fromY]) (stage coordinates): focus the HUD widget that way under
      *  [root], never walking [excluded] (the map). Returns false, with Focus mode off, if there's none.
      */
-    fun openFromMap(root: Group, excluded: Actor, context: Any, fromX: Float, fromY: Float, direction: NavAction, repeatDelay: Float): Boolean {
+    fun openFromMap(root: Group, excluded: Actor, context: Any, fromX: Float, fromY: Float, direction: NavAction, repeatDelay: Float,
+                    scope: FocusScope = FocusScope.Hud): Boolean {
         close()
         candidates.excluded = excluded
         candidates.walkInto = walkIntoFor(context)
@@ -160,7 +161,7 @@ class FocusNavigator {
             return false
         }
         val actor = candidates.actors[index]
-        open(root, FocusScope.Hud, actor, context = context, excluded = excluded, exitsToMap = true)
+        open(root, scope, actor, context = context, excluded = excluded, exitsToMap = scope == FocusScope.Hud)
         // A held d-pad repeats inside the HUD after the usual delay, not on the very next frame
         repeater.prime(direction, repeatDelay)
         return focused != null

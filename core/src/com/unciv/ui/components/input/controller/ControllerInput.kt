@@ -13,6 +13,7 @@ import com.unciv.ui.components.input.ActivationTypes
 import com.unciv.ui.components.input.KeyShortcutListener
 import com.unciv.ui.components.input.activate
 import com.unciv.ui.components.input.KeyboardBinding
+import com.unciv.ui.components.tilegroups.TileGroup
 import com.unciv.ui.popups.Popup
 import com.unciv.ui.popups.options.OptionsPopup
 import com.unciv.ui.popups.activePopup
@@ -40,6 +41,10 @@ object ControllerInput {
     val pointer = VirtualPointer(PointerScrollFocus::scrolledAt)
     val modes = ModeController()
     val mapCursor = MapCursor()
+    /** The map cursor on the City screen's tiles (Y from its panels); separate, so the world map's cursor keeps its place. */
+    val cityCursor = MapCursor()
+    /** The cursor of the map on the current screen: [cityCursor] on the City screen, else [mapCursor]. */
+    val activeMapCursor: MapCursor get() = if (UncivGame.Current.screen is CityScreen) cityCursor else mapCursor
     val focus = FocusNavigator()
     val mode get() = modes.mode
 
@@ -112,6 +117,7 @@ object ControllerInput {
         isPadInUse = false
         pointer.hide()
         mapCursor.hide()
+        cityCursor.hide()
         focus.onRealInput()
     }
 
@@ -121,13 +127,20 @@ object ControllerInput {
         val screen = UncivGame.Current.screen
         val popup = screen?.activePopup
         val leaving = modes.context
-        modes.update(screen, popup, screen is WorldScreen, focus.isActive)
+        // The City screen's tiles stay in use while popups come and go and when buying a tile reopens the screen
+        if (screen !is CityScreen) inCityTiles = false
+        modes.update(screen, popup, hasMap(screen), focus.isActive)
         if (modes.contextChanged) {
             switchFocusContext(leaving, screen, popup)
-            modes.update(screen, popup, screen is WorldScreen, focus.isActive)
+            modes.update(screen, popup, hasMap(screen), focus.isActive)
         }
         if (modes.mode != old) onModeChanged(old, modes.mode)
     }
+
+    private fun hasMap(screen: BaseScreen?): Boolean = screen is WorldScreen || (screen is CityScreen && inCityTiles)
+
+    /** True while the City screen's map cursor is in use (Map mode there); see [enterCityTiles]. */
+    private var inCityTiles = false
 
     /**
      *  The screen or popup changed: remember where focus was in the context being left, then focus the new one, restoring
@@ -136,22 +149,7 @@ object ControllerInput {
      *  map cursor, which never moved.
      */
     private fun switchFocusContext(leaving: Any?, screen: BaseScreen?, popup: Popup?) {
-        if (leaving != null) {
-            val container = focus.container
-            val focused = focus.focused
-            if (leaving is OptionsPopup) OptionsFocus.left(leaving, focus.candidates, focused)
-            // A closed popup never comes back (a reopened one is a new instance): nothing to remember for it
-            if (container == null || (leaving is Popup && leaving.stage == null)) modes.memory.forget(leaving)
-            else {
-                // A focused widget already off the stage (the New Game screen rebuilds a player's row as the nation
-                // picker opens) has no stage position any more: use where it last was.
-                if (focused == null) rect.set(Float.NaN, Float.NaN, 0f, 0f)
-                else if (focused.stage == null) rect.set(focus.lastCenterX, focus.lastCenterY, 0f, 0f)
-                else FocusNavigator.stageBounds(focused, rect)
-                modes.memory.remember(leaving, container, focused, rect.x + rect.width / 2, rect.y + rect.height / 2)
-                if (leaving is CityScreen) lastCityFocus.set(rect.x + rect.width / 2, rect.y + rect.height / 2)
-            }
-        }
+        if (leaving != null) rememberFocus(leaving)
         focus.close()
         modes.memory.prune { it is Popup && it.stage == null }
         val context: Any = popup ?: screen
@@ -164,13 +162,7 @@ object ControllerInput {
         }
         if (screen == null) return
         if (screen !is WorldScreen) {
-            if (FocusHints.isPointerOnly(screen)) return
-            // Each city opens a new CityScreen, so it starts on its default (the queue). With
-            // ControllerDecisions.CITY_STARTS_ON_QUEUE off, it starts where focus was in the last City screen instead.
-            if (saved == null && screen is CityScreen && !ControllerDecisions.CITY_STARTS_ON_QUEUE && !lastCityFocus.x.isNaN())
-                focus.open(screen.stage.root, FocusScope.Screen, null, lastCityFocus.x, lastCityFocus.y, context = screen)
-            else if (saved == null) focus.open(screen.stage.root, FocusScope.Screen, context = screen)
-            else focus.open(screen.stage.root, FocusScope.Screen, saved.actor as? Actor, saved.centerX, saved.centerY, context = screen)
+            openScreenFocus(screen, saved)
             return
         }
         val container = saved?.container as? Group
@@ -180,6 +172,38 @@ object ControllerInput {
         val wholeHud = container === screen.stage.root
         focus.open(container, FocusScope.Hud, saved.actor as? Actor, saved.centerX, saved.centerY, context = screen,
             excluded = if (wholeHud) screen.mapHolder else null, exitsToMap = wholeHud)
+    }
+
+    /** Remembers where focus is in [context] (a screen or popup being left), so coming back puts it there again. */
+    private fun rememberFocus(context: Any) {
+        val container = focus.container
+        val focused = focus.focused
+        if (context is OptionsPopup) OptionsFocus.left(context, focus.candidates, focused)
+        // A closed popup never comes back (a reopened one is a new instance): nothing to remember for it
+        if (container == null || (context is Popup && context.stage == null)) {
+            // On the City screen's tiles focus is already closed: keep what was remembered when they were entered
+            if (!(context is CityScreen && inCityTiles)) modes.memory.forget(context)
+            return
+        }
+        // A focused widget already off the stage (the New Game screen rebuilds a player's row as the nation
+        // picker opens) has no stage position any more: use where it last was.
+        if (focused == null) rect.set(Float.NaN, Float.NaN, 0f, 0f)
+        else if (focused.stage == null) rect.set(focus.lastCenterX, focus.lastCenterY, 0f, 0f)
+        else FocusNavigator.stageBounds(focused, rect)
+        modes.memory.remember(context, container, focused, rect.x + rect.width / 2, rect.y + rect.height / 2)
+        if (context is CityScreen) lastCityFocus.set(rect.x + rect.width / 2, rect.y + rect.height / 2)
+    }
+
+    /** Focus on a screen other than the world map: its remembered focus ([saved]) or its default. */
+    private fun openScreenFocus(screen: BaseScreen, saved: FocusMemory.Entry?) {
+        if (FocusHints.isPointerOnly(screen)) return
+        if (screen is CityScreen && inCityTiles) return // Map mode on its tiles
+        // Each city opens a new CityScreen, so it starts on its default (the queue). With
+        // ControllerDecisions.CITY_STARTS_ON_QUEUE off, it starts where focus was in the last City screen instead.
+        if (saved == null && screen is CityScreen && !ControllerDecisions.CITY_STARTS_ON_QUEUE && !lastCityFocus.x.isNaN())
+            focus.open(screen.stage.root, FocusScope.Screen, null, lastCityFocus.x, lastCityFocus.y, context = screen)
+        else if (saved == null) focus.open(screen.stage.root, FocusScope.Screen, context = screen)
+        else focus.open(screen.stage.root, FocusScope.Screen, saved.actor as? Actor, saved.centerX, saved.centerY, context = screen)
     }
 
     private fun onModeChanged(old: ControllerMode, new: ControllerMode) {
@@ -192,6 +216,7 @@ object ControllerInput {
         // Leaving the map hides its highlight, but the cursor stays "in use", so A works right away when it's back.
         // In the world screen's HUD it stays visible: that's where B or the d-pad returns to.
         if (new == ControllerMode.Pointer || (new == ControllerMode.Focus && focus.scope != FocusScope.Hud)) mapCursor.suspend()
+        if (new != ControllerMode.Map) cityCursor.suspend()
     }
 
     private fun handle(event: PadEvent) {
@@ -267,6 +292,11 @@ object ControllerInput {
     }
 
     private fun mapButtonDown(button: PadButton) {
+        val cityScreen = UncivGame.Current.screen as? CityScreen
+        if (cityScreen != null) {
+            cityTilesButtonDown(cityScreen, button)
+            return
+        }
         val action = ControllerLayout.map[button]
             ?: return
         if (action == NavAction.TogglePointer) {
@@ -275,13 +305,18 @@ object ControllerInput {
         }
         val screen = worldMapScreen()
             ?: return
+        val map = CursorMap.of(screen)
+            ?: return
         val target = Gdx.input.inputProcessor
         when (action) {
-            NavAction.Confirm -> synthesize { mapCursor.tap(screen, target, Input.Buttons.LEFT) }
-            NavAction.MoveHere -> synthesize { mapCursor.tap(screen, target, Input.Buttons.RIGHT) }
+            NavAction.Confirm -> synthesize { mapCursor.tap(screen.stage, map, target, Input.Buttons.LEFT) }
+            NavAction.MoveHere -> synthesize { mapCursor.tap(screen.stage, map, target, Input.Buttons.RIGHT) }
             NavAction.Cancel -> pressBack()
             NavAction.UnitActions -> focus.open(screen.unitActionsTable, FocusScope.Hud, context = screen)
-            NavAction.Recenter -> mapCursor.recenter(screen)
+            NavAction.Recenter -> {
+                val unit = screen.bottomUnitTable.selectedUnit
+                mapCursor.recenter(screen.stage, map, if (unit == null) null else screen.mapHolder.tileGroups[unit.getTile()])
+            }
             NavAction.Up, NavAction.Down, NavAction.Left, NavAction.Right -> enterHud(screen, action)
             else -> worldScreenButton(action)
         }
@@ -300,13 +335,79 @@ object ControllerInput {
             UncivGame.Current.settings.controller.repeatDelay)
     }
 
+    /** Map mode on the City screen: the map cursor on the city's tiles; see [ControllerLayout.cityTiles]. */
+    private fun cityTilesButtonDown(screen: CityScreen, button: PadButton) {
+        val action = ControllerLayout.cityTiles[button]
+            ?: return
+        if (action == NavAction.TogglePointer) {
+            forcePointer(cityCursor.x, cityCursor.y)
+            return
+        }
+        val stage = screen.stage
+        if (Gdx.input.inputProcessor !== stage) return
+        val map = CursorMap.of(screen)
+            ?: return
+        val target = Gdx.input.inputProcessor
+        when (action) {
+            NavAction.Confirm -> synthesize { cityCursor.tapCityTile(stage, target, onWorkedIcon = true) }
+            NavAction.Secondary -> synthesize { cityCursor.tapCityTile(stage, target, onWorkedIcon = false) }
+            NavAction.Cancel -> leaveCityTiles(screen)
+            NavAction.ZoomIn, NavAction.ZoomOut -> {
+                cityCursor.followDuringZoom()
+                if (action == NavAction.ZoomIn) map.holder.zoomIn() else map.holder.zoomOut()
+            }
+            NavAction.Recenter -> cityCursor.recenter(stage, map, cityCenter(screen, map))
+            NavAction.Up, NavAction.Down, NavAction.Left, NavAction.Right -> {
+                // Into the panels that way, as from the world map; nothing happens if there's none
+                if (!focus.openFromMap(stage.root, map.holder, screen, cityCursor.x, cityCursor.y, action,
+                        UncivGame.Current.settings.controller.repeatDelay, FocusScope.Screen)) return
+                inCityTiles = false
+            }
+            else -> {}
+        }
+    }
+
+    /**
+     *  Y on the City screen's panels: Map mode on the city's tiles, the cursor on the selected tile (else the city
+     *  center). Focus is remembered, so B or Y puts it back ([leaveCityTiles]).
+     */
+    private fun enterCityTiles(screen: CityScreen) {
+        val map = CursorMap.of(screen)
+            ?: return
+        var start: TileGroup? = null
+        val selected = screen.selectedTile
+        if (selected != null) start = map.groupOf(selected)
+        if (start == null) start = cityCenter(screen, map)
+        if (start == null) return
+        rememberFocus(screen)
+        focus.close()
+        inCityTiles = true
+        cityCursor.placeOn(start, screen.stage)
+    }
+
+    private fun leaveCityTiles(screen: CityScreen) {
+        inCityTiles = false
+        cityCursor.suspend()
+        openScreenFocus(screen, modes.memory.recall(screen))
+    }
+
+    private fun cursorMapOf(screen: BaseScreen): CursorMap? = when (screen) {
+        is WorldScreen -> CursorMap.of(screen)
+        is CityScreen -> CursorMap.of(screen)
+        else -> null
+    }
+
+    private fun cityCenter(screen: CityScreen, map: CursorMap): TileGroup? = map.groupOf(screen.cityView.getCenterTile())
+
     private fun focusButtonDown(button: PadButton) {
         val inPopup = focus.scope == FocusScope.Popup
         val onScreen = focus.scope == FocusScope.Screen
-        val layout = when (focus.scope) {
-            FocusScope.Popup -> ControllerLayout.popupFocus
-            FocusScope.Screen -> ControllerLayout.screenFocus
-            FocusScope.Hud -> ControllerLayout.focus
+        val cityScreen = if (onScreen) UncivGame.Current.screen as? CityScreen else null
+        val layout = when {
+            focus.scope == FocusScope.Popup -> ControllerLayout.popupFocus
+            cityScreen != null -> ControllerLayout.cityScreenFocus
+            onScreen -> ControllerLayout.screenFocus
+            else -> ControllerLayout.focus
         }
         val action = layout[button]
         if (action == null) {
@@ -332,6 +433,7 @@ object ControllerInput {
             NavAction.PageUp, NavAction.PageDown -> focus.page(action == NavAction.PageDown)
             NavAction.PrevTab, NavAction.NextTab -> synthesize { focus.stepTabs(action == NavAction.NextTab) }
             NavAction.Primary -> pressPrimary()
+            NavAction.CityTiles -> if (cityScreen != null && Gdx.input.inputProcessor === cityScreen.stage) enterCityTiles(cityScreen)
             NavAction.TogglePointer -> {
                 val focused = focus.focused
                 if (focused == null) forcePointer(mapCursor.x, mapCursor.y)
@@ -452,10 +554,12 @@ object ControllerInput {
     }
 
     private fun updateMapCursor(delta: Float) {
-        val screen = UncivGame.Current.screen as? WorldScreen
+        val screen = UncivGame.Current.screen
+            ?: return
+        val map = cursorMapOf(screen)
             ?: return
         val inputEnabled = Gdx.input.inputProcessor === screen.stage
-        mapCursor.update(screen, state, delta, UncivGame.Current.settings.controller, inputEnabled)
+        activeMapCursor.update(screen.stage, map, state, delta, UncivGame.Current.settings.controller, inputEnabled)
     }
 
     private fun updateFocus(delta: Float) {

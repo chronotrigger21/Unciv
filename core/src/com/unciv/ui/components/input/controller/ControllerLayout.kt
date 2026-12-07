@@ -82,4 +82,27 @@ object ControllerLayout {
      *  screen's main button, e.g. "Pick"). B is Back, which closes the screen.
      */
     val screenFocus: Map<PadButton, NavAction> = popupFocus
+
+    /** Focus mode on the City screen: as on other screens, and Y moves to the map cursor on the city's tiles. */
+    val cityScreenFocus: Map<PadButton, NavAction> = screenFocus + (PadButton.Y to NavAction.CityTiles)
+
+    /**
+     *  Map mode on the City screen (the map cursor on the city's tiles, Y from its panels). A taps the hovered tile's
+     *  citizen icon (work or free the tile), X selects the tile. B or Y return to the panels where focus was; the d-pad
+     *  moves into the panels in that direction, as from the world map.
+     */
+    val cityTiles: Map<PadButton, NavAction> = mapOf(
+        PadButton.A to NavAction.Confirm,
+        PadButton.X to NavAction.Secondary,
+        PadButton.B to NavAction.Cancel,
+        PadButton.Y to NavAction.Cancel,
+        PadButton.LT to NavAction.ZoomOut,
+        PadButton.RT to NavAction.ZoomIn,
+        PadButton.R3 to NavAction.Recenter,
+        PadButton.L3 to NavAction.TogglePointer,
+        PadButton.DpadUp to NavAction.Up,
+        PadButton.DpadDown to NavAction.Down,
+        PadButton.DpadLeft to NavAction.Left,
+        PadButton.DpadRight to NavAction.Right,
+    )
 }

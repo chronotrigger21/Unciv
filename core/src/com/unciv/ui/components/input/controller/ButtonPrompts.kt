@@ -28,6 +28,7 @@ import com.unciv.ui.screens.worldscreen.WorldScreen
  *
  *  - World screen (map or HUD): Start on Next Turn's corner (with "hold" when it would end the turn), View on the menu button,
  *    Y above the unit action bar and LB / RB over the unit panel's idle-unit arrows (both in Map mode only).
+ *  - City screen: Y on the city center's hex (to the map cursor on its tiles); there, A on the hovered hex.
  *  - Focus mode: A on the focused widget, Start on the context's main button ([FocusNavigator.primaryButton]), and in
  *    popups and screens B on the button bound to Back and LB / RB at the ends of the tab bar (a [TabbedPager]'s
  *    header, the Civilopedia's categories, the City screen's city picker).
@@ -56,6 +57,7 @@ object ButtonPrompts {
     private var menuButton: Actor? = null
     private var prevUnitButton: Actor? = null
     private var nextUnitButton: Actor? = null
+    private var cityCenter: Actor? = null
 
     private val holdColor = Color(1f, 1f, 1f, 0.95f)
     private val holdBackground = Color(0f, 0f, 0f, 0.55f)
@@ -127,8 +129,16 @@ object ButtonPrompts {
             if (ControllerInput.mode == ControllerMode.Focus) addFocused(focus)
             return
         }
+        if (screen is CityScreen && screen.activePopup == null && ControllerInput.mode == ControllerMode.Map) {
+            val cursor = ControllerInput.cityCursor
+            val hovered = cursor.hovered
+            if (cursor.isVisible && hovered != null) prompts.add(Prompt(PadButton.A, hovered, PromptSide.Corner))
+            return
+        }
         if (ControllerInput.mode != ControllerMode.Focus || focus.container?.stage !== stage) return
         addFocused(focus)
+        val center = cityCenter
+        if (center != null && context is CityScreen) prompts.add(Prompt(PadButton.Y, center, PromptSide.Corner))
         val primary = focus.primaryButton()
         if (primary != null) prompts.add(Prompt(PadButton.Start, primary, PromptSide.Left))
         val back = backButton
@@ -178,6 +188,7 @@ object ButtonPrompts {
         menuButton = null
         prevUnitButton = null
         nextUnitButton = null
+        cityCenter = null
         if (screen is WorldScreen && screen.activePopup == null) {
             menuButton = withKey(screen.topBar, KeyboardBindings[KeyboardBinding.Menu])
             prevUnitButton = withKey(screen.bottomUnitTable, KeyboardBindings[KeyboardBinding.PrevIdleButton])
@@ -188,6 +199,7 @@ object ButtonPrompts {
             ?: return
         backButton = backAmong(focus.candidates)
         tabBar = tabBarOf(context, focus.focused, root)
+        if (context is CityScreen) cityCenter = CursorMap.of(context)?.groupOf(context.cityView.getCenterTile())
     }
 
     /** A visible candidate bound to Back or Escape (a popup's Close, a screen's back arrow), or null. */
