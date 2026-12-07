@@ -464,13 +464,27 @@ Built as provisional defaults in session 5; **Ben confirmed all of them on Dec 7
 - **Keep the 25% map gap** (`MAP_GAP_FRACTION`): read by `HudRules.MAP_GAP_FRACTION`.
 - **Minimap A and the Main Menu version label stay as they are** (no code): A on the minimap does nothing (not a candidate); the version label remains a focus stop.
 
-Known gaps and rough edges (in Monoco 5266):
-- Victory: Down past a column's end drifts into the next column inside the page.
-- Multiplayer: Left from the game buttons goes to the nearest-row game and selects it, not the selected game.
-- Overview Religion: A on a religion icon rebuilds the page and focus jumps to the "Religions to be founded" header.
-- Civilopedia: after Back the ring stays where it was, not on the restored entry; preview moves can leave a stale forward entry in the history menu.
-- Load screen: default focus on the first save doesn't select it, so Start does nothing until a move.
-- HUD: Up from Overview goes to the top bar's faith icon.
+Known gaps and rough edges from Phase 4: all fixed in Phase 5, session 1 (below), except the City screen's tiles and the portrait layouts.
+
+**As built in Phase 5, session 1 (Dec 7, 2026): the Phase 3/4 rough edges (Monoco 5264, 5266).** Commit `aed5bbb4c`. No upstream file was touched (HOOKS.md unchanged). New files: `HudFocus`, `MultiplayerFocus`, `OptionsFocus`; new hint field `refocus`.
+- **Lost focus is re-found after the layout settles.** A focused widget that was removed (its page or row rebuilt) is re-found after `LOST_SETTLE_SECONDS` (0.1 s), not on the next frame, when rebuilt widgets can all sit at one spot. Order: the context's `refocus` hint, then the widget at the same spot even if disabled (`widgetAt`; the Overview's religion icons are rebuilt with the chosen one disabled), then the nearest candidate. A d-pad press while focus is lost re-finds it first. Logged as `UncivFocus refound`.
+- **A popup's opening focus is scrolled into view again** after `LOST_SETTLE_SECONDS` (`rescrollIn`): Options reopened after a UI scale change wasn't laid out yet.
+- **Options reopens on the same row** after a rebuild (`OptionsFocus`: page, candidate index and count, within 5 s, consumed once).
+- **Sideways-only bars** (a tab bar whose pane only scrolls in x): Left/Right at the visible edge leave the bar for the widget beside it in the row (`outOfSidewaysBar`): Options' X, the Civilopedia's back/search/close. LB/RB still step through every tab.
+- **Text-entry popups**: Up/Down from a `TextField` take the row's default button among the candidates in that row (`FocusMath.preferDefaultInRow`, unit-tested): city rename goes Down to OK.
+- **HUD left edge is one column** (`HudFocus.leftColumn`, WorldScreen `neighbor`): Up from the unit panel with nothing above it inside the panel goes to the nearest widget above that overlaps the panel horizontally (policy, tech), across the map gap; Down from there returns to the panel.
+- **Up/Down in the HUD skip widgets in the same row** (`HudRules.isSameRowVertically`, half the smaller height): Up from Overview no longer goes to the faith icon.
+- **Load game** default = the first save, activated so Start works at once. **Civilopedia search popup** opens on its text field.
+- **Civilopedia history**: Back (`PediaHistory` binding) drops the current preview step; moving onto the entry already current doesn't mark it a preview; forward steps past the position are dropped when a preview replaces one. After Back, the ring follows the restored entry (`refocus` = the selected entry when focus was in the list).
+- **Victory**: Down stays in its victory column (`downVictoryColumn`: the ancestor under `VictoryScreenOurVictory`), then leaves the page for the bottom bar.
+- **Multiplayer**: Left from the game buttons returns to the selected game (`MultiplayerFocus` remembers the game the controller selected; the screen keeps it private).
+- **Nation picker, Icons mode**: entries are `Container`s around portraits; the selected one runs the endless highlight action (`hasActions()`; its background only appears on the next frame). Default focus on it, details follow focus (`selectOnFocus`), Left/Right move along a grid row and cross to the details only past the row's end.
+- **FocusMemory prunes** contexts of popups that left the stage (`prune`). **Debug panel** moved to the bottom center, smaller (12 pt, 80% alpha).
+
+Still open:
+- **City screen tiles** aren't d-pad stops (L3 pointer only). Needs a design choice: a hex `GridNavigation` over the city's tiles, or the Map-mode cursor inside the City screen.
+- **Portrait layouts** of New Game and the nation picker: untested, low priority (the Odin is landscape).
+- **Destructive-default rule** (red "negative" buttons are never the default) awaits Ben's review (Monoco 5264).
 
 ### 7. On-screen prompts (later)
 
@@ -708,3 +722,5 @@ If the fork turns out well:
 **Dec 5, 2026 — Phase 4, session 5 (Victory, Multiplayer, Mods, remaining Overview tabs, HUD rough edges, provisional defaults) built and tested on the Odin with injected input.** See "As built in Phase 4, session 5" and its decisions list. Two new hint fields (`walkInto`, `activated`), HUD row rule, column headers. No new upstream hooks. Phase 4 merged; next: Phase 5 polish.
 
 **Dec 7, 2026 — Ben's Phase 4 playtest: smooth, no major friction.** All provisional defaults confirmed (`ProvisionalDefaults` renamed `ControllerDecisions`); the end-turn hold drops to 0.35 s. Phase 5 starts on `controller/phase-5`: known rough edges, then button prompts, then the Controller options tab.
+
+**Dec 7, 2026 — Phase 5, session 1: the Phase 3/4 rough edges fixed and tested on the Odin with injected input.** See "As built in Phase 5, session 1". New hint field `refocus`; lost focus is re-found after the layout settles; text fields prefer the row's default button; sideways tab bars can be left at their edge. No new upstream hooks. City screen tiles and portrait layouts remain; button prompts proposed to Ben before building.
