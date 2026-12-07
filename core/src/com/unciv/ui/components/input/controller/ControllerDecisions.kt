@@ -1,12 +1,13 @@
 package com.unciv.ui.components.input.controller
 
 /**
- *  Defaults Ben agreed to "for now" on Dec 5, 2026, pending his final call after playing (Monoco 5274, "FINAL CALL").
- *  Each is one switch here, so keeping or reversing it is a one-line change. See docs/controller/DESIGN.md,
- *  "Provisional decisions (Ben's final call pending)". Two more need no code: A on the minimap does nothing (it isn't a
+ *  Feel decisions: built as provisional defaults on Dec 5, 2026 and confirmed by Ben after playtesting on Dec 7, 2026.
+ *  Each is one switch here, so revisiting one is a one-line change. See docs/controller/DESIGN.md, "Controller
+ *  decisions". The end-turn hold length is a setting, [com.unciv.models.metadata.ControllerSettings.endTurnHoldSeconds]
+ *  (0.35 s). Two more need no code: A on the minimap does nothing (it isn't a
  *  candidate), and the Main Menu's version label stays a focus stop (geometry reaches it).
  */
-internal object ProvisionalDefaults {
+internal object ControllerDecisions {
     /** A on the HUD's Next Turn button, when it would end the turn, needs the same hold as Start (false: a plain press). */
     const val NEXT_TURN_A_NEEDS_HOLD = true
 

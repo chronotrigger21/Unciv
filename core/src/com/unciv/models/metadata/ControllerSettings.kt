@@ -18,6 +18,10 @@ class ControllerSettings {
     var repeatDelay = 0.35f
     var repeatInterval = 0.09f
 
-    /** How long Start must be held to end the turn (other Next Turn button actions need a plain press); 0 = plain press. */
-    var endTurnHoldSeconds = 0.5f
+    /**
+     *  How long Start (or A on the HUD's Next Turn button) must be held to end the turn; other Next Turn button actions
+     *  need a plain press. 0 = plain press. 0.35 s since Dec 7, 2026 (Ben: 0.5 s felt a little long for something done
+     *  every turn).
+     */
+    var endTurnHoldSeconds = 0.35f
 }

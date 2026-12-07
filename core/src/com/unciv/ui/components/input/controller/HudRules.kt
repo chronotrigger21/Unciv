@@ -17,8 +17,8 @@ import kotlin.math.abs
  *    bottom edge), or only something far off to the side, focus stays put: the map isn't there either. See [decide].
  */
 object HudRules {
-    /** Provisional ([ProvisionalDefaults.MAP_GAP_FRACTION]). */
-    const val MAP_GAP_FRACTION = ProvisionalDefaults.MAP_GAP_FRACTION
+    /** See [ControllerDecisions.MAP_GAP_FRACTION]. */
+    const val MAP_GAP_FRACTION = ControllerDecisions.MAP_GAP_FRACTION
 
     /** Index in [candidates] to focus when the d-pad leaves the map at ([cursorX], [cursorY]) in [direction], or -1. */
     fun entryIndex(cursorX: Float, cursorY: Float, candidates: List<Rectangle>, direction: NavAction): Int {
