@@ -549,6 +549,7 @@ Time guesses are for a relaxed side-project pace and are rough.
    - Done when: the Definition of done in the Summary is met, with Pointer mode needed only for rare screens.
 6. **Phase 5 - Polish** (ongoing)
    - Button prompts, the Controller options tab with its test area, Y tooltips, hover tile info, movement path preview, the A/B swap, and optional rebinding.
+   - Status (Dec 16, 2026): button prompts done (Kenney glyphs), City screen tile cursor done, Phase 3/4 rough edges fixed; merged into `controller/main`. Paused for Ben's playtest; next are the fixes it turns up, then the Controller options tab.
 
 If you want an early taste of the hard part, do one screen of Phase 4 (the Tech tree) straight after Phase 3. It's the most graph-like screen and will show quickly whether the spatial scoring needs hints.
 
