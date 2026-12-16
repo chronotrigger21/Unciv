@@ -47,6 +47,13 @@ libfontconfig so the font-dependent tests pass headless.
 - Launch it and turn on the controller debug overlay by tapping through Options: unciv-odin-overlay [screenshot.png]
 - Drive the Odin's controller yourself (sendevent into its evdev node; no Ben needed): unciv-odin-pad press A|B|X|Y|LB|RB|LT|RT|VIEW|START|L3|R3|UP...
   [hold_s]; unciv-odin-pad stick L|R <x> <y> <seconds>; unciv-odin-pad move <dx> <dy> (virtual pointer, ~5 px accuracy)
+- Press a sequence and screenshot in one go: unciv-odin-seq <name|-> A DOWN sleep3 ...  -> /tmp/unciv-shots/<name>.png
+  (launch without the overlay: adb shell am force-stop com.unciv.app.couch; adb shell am start -n
+  com.unciv.app.couch/com.unciv.app.AndroidLauncher; sleep 12. From the main menu, Load game = DOWN DOWN DOWN A;
+  in the list, Phase4Overview is one DOWN from the top (Ben's "France - ..." game is the top entry: never load or
+  overwrite it); START loads the selected save; on its map, START opens the City screen via "Pick construction".)
+- Odin asleep (pad presses land on the lock screen; no PIN): adb shell input keyevent KEYCODE_WAKEUP; adb shell input
+  keyevent 82. While testing: adb shell svc power stayon true; set it back to false when done.
 - Screenshot: adb exec-out screencap -p > shot.png   (1920x1080 landscape; `adb shell input tap/swipe` use the same coordinates)
 - Raw controller events: adb shell getevent -lt /dev/input/event7   (the "Xbox Wireless Controller" device; check with getevent -p)
 - Device logs: adb logcat -s Unciv (or filter by the app's pid)
@@ -56,10 +63,15 @@ libfontconfig so the font-dependent tests pass headless.
   (always bracket the first letter with pkill -f: a plain pattern also matches the shell running the command and kills it)
 
 ## Testing expectations
+- Ben's real games are on the Odin ("France - ..." saves, plus Autosave and rotated Autosave-France-NN files in
+  /sdcard/Android/data/com.unciv.app.couch/files/SaveFiles). Before loading any test save, back that folder up to
+  ~/projects/unciv-odin-backup/SaveFiles-<date> (adb pull); afterwards compare md5sums with the backup and restore
+  Autosave and any rotated autosaves that changed. Test saves (Phase3*, Phase4*) are on the Odin and in the backups;
+  which save exercises what is listed in the Monoco 5274 checklist items.
 - Pure logic (spatial scoring, layouts, deadzone and repeat timing) gets JUnit tests under
   tests/src/com/unciv/ui/components/input/controller/.
 - For anything visual, end with a short checklist of what Ben should try on the Odin, and separately
   what to try with a controller on desktop.
 
 ## Current phase
-Phase 5 - polish, branch controller/phase-5 (off controller/main). Session 1 (Dec 7, 2026, merged): fixed the Phase 3/4 rough edges, built the on-screen button prompts (DESIGN.md section 7) and the map cursor on the City screen's tiles (Y from its panels; section 5, Phase 5 notes). The prompt glyphs are Kenney's Input Prompts (Xbox Series, CC0), imported with tools/controller/import-kenney-glyphs.mjs from a zip Ben downloaded by hand (kenney.nl blocks automated downloads). Ben's decisions: focus never defaults to a red button (keep); portrait layouts dropped (gamepad players are in landscape). Next: the Controller options tab (section 8; home for showPrompts and the A/B swap), then Y tooltips, hover tile info, path preview, rebinding. New bugs surface through Ben's play and become fixes; add new screens or behavior to his playtest checklists (Monoco 5274 Odin, 5258 desktop)   <- update this line every session
+Phase 5 - polish, branch controller/phase-5 (off controller/main; both pushed, phase-5 merged into main as 808490341). PAUSED Dec 16, 2026: Ben is playtesting for a while before the next session. Built so far in Phase 5 (session 1, Dec 7): the Phase 3/4 rough-edge fixes, on-screen button prompts (DESIGN.md section 7) with Kenney's Input Prompts glyphs (Xbox Series, CC0; re-import with tools/controller/import-kenney-glyphs.mjs from a zip downloaded by hand, since kenney.nl blocks automated downloads), and the map cursor on the City screen's tiles (Y from its panels; section 5, Phase 5 notes). Ben's decisions: focus never defaults to a red button (keep); portrait layouts dropped (gamepad players are in landscape). TO RESUME: read Ben's playtest notes (he'll paste them, and/or they're in Monoco 5274 Odin / 5258 desktop: ticked items and log entries) and fix what felt wrong first, on controller/phase-5 (or a new phase branch if Phase 5 is declared done). Then: the Controller options tab (section 8; home for showPrompts and the A/B swap), Y tooltips, hover tile info, path preview, rebinding. New screens or behavior go into those playtest checklists   <- update this line every session
