@@ -58,6 +58,9 @@ libfontconfig so the font-dependent tests pass headless.
 - Raw controller events: adb shell getevent -lt /dev/input/event7   (the "Xbox Wireless Controller" device; check with getevent -p)
 - Device logs: adb logcat -s Unciv (or filter by the app's pid)
 - Web compile check (only before an upstream PR): ugradle -Pweb :web:compileKotlin
+- Toolchain (installed 2026-12-04, no root): Temurin in `~/.local/share/jdk/current`, SDK (platform 37, build-tools 37, `adb`) in `~/.local/share/android-sdk` (managed with its new `cmdline-tools/latest/bin/android sdk` CLI; `sdkmanager` is deprecated). Run Unciv's Gradle only through `~/.local/bin/ugradle`: it runs in its own 6 GB systemd user scope so builds can't OOM the Claude Code cgroup, and adds a user-space `libfontconfig` (`~/.local/share/jdk/fontconfig-deps`, extracted from the Debian deb) because the box has none and AWT font tests need it. `~/.gradle/gradle.properties` caps Gradle at 3 GB and the Kotlin daemon at 2 GB.
+- `adb` isn't on PATH: use `~/.local/share/android-sdk/platform-tools/adb` (or a wrapper above).
+- Two Remote Control sessions can share this working tree: before committing, check `git status` for files you didn't write.
 - Never run desktop:run here (no display).
 - Kill stray Kotlin compile daemons after long sessions: pkill -f '[K]otlinCompileDaemon'
   (always bracket the first letter with pkill -f: a plain pattern also matches the shell running the command and kills it)
@@ -68,6 +71,7 @@ libfontconfig so the font-dependent tests pass headless.
   ~/projects/unciv-odin-backup/SaveFiles-<date> (adb pull); afterwards compare md5sums with the backup and restore
   Autosave and any rotated autosaves that changed. Test saves (Phase3*, Phase4*) are on the Odin and in the backups;
   which save exercises what is listed in the Monoco 5274 checklist items.
+- Odin testing extras: after `adb push`ing a save, `chmod 660` it or the app can't overwrite it. Test saves are plain JSON: pull one, edit fields with Python (e.g. `religionManager.storedFaith`, `greatPeople.freeGreatPeople`), push it back. `unciv-odin-pad press LT/RT` always sends full travel, so test partial trigger pulls with raw `sendevent /dev/input/event7 3 9|10 <0-32767>` ramps. With the debug overlay on, `adb logcat -s System.out | grep UncivFocus` lists focus candidates and moves (the Odin stage is 1066x600). The crash screen's stack trace isn't in logcat: scroll it with `adb shell input swipe 960 680 960 230 300`. A 1080x1920 portrait / tiny screenshot means the Odin is asleep.
 - Pure logic (spatial scoring, layouts, deadzone and repeat timing) gets JUnit tests under
   tests/src/com/unciv/ui/components/input/controller/.
 - For anything visual, end with a short checklist of what Ben should try on the Odin, and separately
