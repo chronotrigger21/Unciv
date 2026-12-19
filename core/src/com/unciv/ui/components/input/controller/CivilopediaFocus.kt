@@ -103,16 +103,36 @@ internal object CivilopediaFocus {
         }
     }
 
-    /** The selected entry, if ([x], [y]) (stage coordinates) lies inside the entry list; null otherwise. */
-    fun selectedEntryIfInList(screen: CivilopediaScreen, x: Float, y: Float): Actor? {
+    /**
+     *  Where focus goes when the focused widget, centered at ([x], [y]) in stage coordinates, was removed. In the entry
+     *  list (rebuilt by Back, the history menu and links): the entry now selected. In the article (a link opened another
+     *  one): the new article's link nearest that spot, else the selected entry; the nearest widget anywhere was the
+     *  category bar. Elsewhere null.
+     */
+    fun refocusAt(screen: CivilopediaScreen, candidates: FocusCandidates, x: Float, y: Float): Actor? {
         val list = entryList(screen)
             ?: return null
-        FocusCandidates.stageBounds(list, listRect)
-        if (!listRect.contains(x, y)) return null
+        FocusCandidates.stageBounds(list, paneRect)
+        if (paneRect.contains(x, y)) return selectedEntry(screen)
+        val article = articlePane(screen)
+            ?: return null
+        FocusCandidates.stageBounds(article, paneRect)
+        if (!paneRect.contains(x, y)) return null
+        val xs = ArrayList<Float>(candidates.size)
+        val ys = ArrayList<Float>(candidates.size)
+        for (index in candidates.actors.indices) {
+            val inside = candidates.clips[index] == null && candidates.actors[index].isDescendantOf(article)
+            val bounds = candidates.rects[index]
+            xs.add(if (inside) bounds.x + bounds.width / 2 else FAR_AWAY)
+            ys.add(if (inside) bounds.y + bounds.height / 2 else FAR_AWAY)
+        }
+        val index = FocusMath.nearestIndex(xs, ys, x, y)
+        if (index >= 0 && xs[index] != FAR_AWAY) return candidates.actors[index]
         return selectedEntry(screen)
     }
 
-    private val listRect = Rectangle()
+    private val paneRect = Rectangle()
+    private const val FAR_AWAY = Float.MAX_VALUE / 4
 
     /** Whether [actor] is an entry of the list (not a sub-category header). */
     fun isEntry(screen: CivilopediaScreen, actor: Actor): Boolean {

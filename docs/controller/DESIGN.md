@@ -492,7 +492,11 @@ Still open:
 - **City screen tiles**: done the same session with the map cursor (Ben's choice); see "As built in Phase 5, session 1: the map cursor on the City screen's tiles" under section 5.
 - **Portrait layouts** of New Game and the nation picker: won't do. Ben (Dec 7): a player using a gamepad can be assumed to be in landscape.
 - **Destructive defaults**: Ben (Dec 7) confirmed the rule: focus never defaults to a red (destructive) button.
-- **Destructive-default rule** (red "negative" buttons are never the default) awaits Ben's review (Monoco 5264).
+
+**As built in Phase 5, session 2 (Dec 18, 2026): fixes from Claude's Odin pass over the Monoco 5274 checklist.** No upstream file was touched (HOOKS.md unchanged).
+- **Tech tree default**: the current research's `TechButton` (matched by its translated name), else the button nearest the view center. The view center alone picked The Wheel instead of Trapping: the tree centers itself on the next frame, after the default is chosen.
+- **Civilopedia refocus** (`CivilopediaFocus.refocusAt`): when the focused widget vanishes inside the entry list, focus goes to the entry now selected; inside the article, to the nearest unclipped widget of the new article, else the selected entry. Following a link used to put the ring on a category tab (the nearest candidate anywhere).
+- **No red button on refocus either**: the same-spot widget and the nearest-candidate fallback skip destructive buttons (`FocusCandidates.isDestructive`, `nearestIndex(avoidDestructive = true)`) unless nothing else is visible. Back from the Diplomacy screen's gift menu put the ring on "Declare war". This extends Ben's no-red-default rule (Dec 7) to refocus; Claude's call, flagged to Ben.
 
 ### 7. On-screen prompts
 
@@ -744,3 +748,5 @@ If the fork turns out well:
 **Dec 7, 2026 — Phase 5, session 1: the Phase 3/4 rough edges fixed and tested on the Odin with injected input.** See "As built in Phase 5, session 1". New hint field `refocus`; lost focus is re-found after the layout settles; text fields prefer the row's default button; sideways tab bars can be left at their edge. No new upstream hooks. City screen tiles and portrait layouts remain; button prompts proposed to Ben before building.
 
 **Dec 7, 2026 — Phase 5, session 1 (continued): on-screen button prompts and the City screen's map cursor.** Ben approved the prompt design, chose the map cursor for the City screen's tiles, confirmed the no-red-default rule and dropped portrait layouts. Both built and checked on the Odin; see section 7 and section 5's Phase 5 notes. One upstream hook fewer: `WorldMapHolder.tileGroupAt` was replaced by `CursorMap`. The interim prompt glyphs were then replaced with Kenney's Input Prompts (Xbox Series), which Ben downloaded by hand.
+
+**Dec 18, 2026 — Phase 5, session 2: Claude ran Ben's Odin checklist (Monoco 5274) with injected input.** Nearly every pass/fail item passed; three fixes (tech tree default, Civilopedia link refocus, no red button on refocus), see "As built in Phase 5, session 2". The feel items stay with Ben.

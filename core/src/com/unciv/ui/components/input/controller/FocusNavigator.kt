@@ -278,14 +278,16 @@ class FocusNavigator {
         var index = candidates.indexOf(hintedRefocus(x, y))
         if (index < 0) {
             // The rebuilt widget at the same spot, even disabled: the Empire Overview's religion icons are rebuilt with the
-            // chosen one disabled, and focus jumped to the page's header (as with "disabled focus stays" in isValid)
+            // chosen one disabled, and focus jumped to the page's header (as with "disabled focus stays" in isValid).
+            // Never a destructive button, as for the default: Back from the Diplomacy screen's gift menu put the ring on
+            // "Declare war", one A press from a war.
             val same = widgetAt(root, x, y)
-            if (same != null) {
+            if (same != null && !FocusCandidates.isDestructive(same)) {
                 FocusDebug.refound(same, "same spot")
                 setFocus(same, scroll = true)
                 return
             }
-            index = candidates.nearestIndex(x, y)
+            index = candidates.nearestIndex(x, y, avoidDestructive = true)
         }
         if (index >= 0) setFocus(candidates.actors[index], scroll = true)
     }

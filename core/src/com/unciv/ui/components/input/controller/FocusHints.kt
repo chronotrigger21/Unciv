@@ -146,11 +146,13 @@ object FocusHints {
             neighbor = { context, candidates, from, direction -> alongBottomBar(context as PickerScreen, candidates, from, direction) },
         ),
 
-        // The tree opens centered on the current (or first researchable) tech: focus the tech button at the center of
-        // the view. The standard default would be the Close button, the only Scene2D Button on the screen.
+        // The tree opens centered on the current (or first researchable) tech: focus the current research, else the
+        // tech button at the center of the view. The standard default would be the Close button, the only Scene2D
+        // Button on the screen. The view center alone picked a neighbor: the tree centers itself a frame later.
         TechPickerScreen::class.java to FocusHint(
             defaultFocus = { context, candidates ->
-                nearestToViewCenter((context as TechPickerScreen).scrollPane, candidates)
+                val screen = context as TechPickerScreen
+                currentTechButton(screen, candidates) ?: nearestToViewCenter(screen.scrollPane, candidates)
             },
             // The tree is a sparse grid: geometry let Down drift sideways through the columns and Right skip columns
             neighbor = { context, candidates, from, direction ->
@@ -213,8 +215,9 @@ object FocusHints {
             readingPane = { context -> CivilopediaFocus.articlePane(context as CivilopediaScreen) },
             selectOnFocus = { context, actor -> CivilopediaFocus.selectOnFocus(context as CivilopediaScreen, actor) },
             activated = { context, actor -> CivilopediaFocus.commit(context as CivilopediaScreen, actor) },
-            // The entry list is rebuilt by Back, the history menu and links: focus goes to the entry now selected
-            refocus = { context, _, x, y -> CivilopediaFocus.selectedEntryIfInList(context as CivilopediaScreen, x, y) },
+            // The entry list is rebuilt by Back, the history menu and links, and the article by links: focus goes to the
+            // entry now selected, or stays in the new article
+            refocus = { context, candidates, x, y -> CivilopediaFocus.refocusAt(context as CivilopediaScreen, candidates, x, y) },
             neighbor = { context, candidates, from, direction ->
                 CivilopediaFocus.neighbor(context as CivilopediaScreen, candidates, from, direction)
             },
@@ -384,6 +387,16 @@ object FocusHints {
     fun isPointerOnly(context: Any): Boolean = forContext(context).pointerOnly == true
 
     private val rect = Rectangle()
+
+    /** The tech button of [screen]'s civ's current research, or null (nothing being researched). */
+    private fun currentTechButton(screen: TechPickerScreen, candidates: FocusCandidates): Actor? {
+        val tech = screen.civInfo.tech.currentTechnology()
+            ?: return null
+        val name = tech.name.tr(true)
+        for (actor in candidates.actors)
+            if (actor is TechButton && actor.text.text.toString() == name) return actor
+        return null
+    }
 
     /** The candidate inside [pane] whose center is nearest to the center of its visible area. */
     fun nearestToViewCenter(pane: ScrollPane, candidates: FocusCandidates): Actor? {
