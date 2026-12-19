@@ -160,19 +160,34 @@ class FocusCandidates {
         return FocusMath.defaultIndex(ranks)
     }
 
-    /** The visible candidate whose center is nearest to ([x], [y]) in stage coordinates, or -1. */
-    fun nearestIndex(x: Float, y: Float): Int {
+    /**
+     *  The visible candidate whose center is nearest to ([x], [y]) in stage coordinates, or -1. With [avoidDestructive],
+     *  a destructive (red) button is taken only when nothing else is visible.
+     */
+    fun nearestIndex(x: Float, y: Float, avoidDestructive: Boolean = false): Int {
+        if (avoidDestructive) {
+            val index = nearestIndex(x, y) { clips[it] == null && !isDestructive(actors[it]) }
+            if (index >= 0 && clips[index] == null && !isDestructive(actors[index])) return index
+        }
+        return nearestIndex(x, y) { clips[it] == null }
+    }
+
+    /** Nearest by center among the indices [eligible] accepts; the others count as far away (may still be returned). */
+    private fun nearestIndex(x: Float, y: Float, eligible: (Int) -> Boolean): Int {
         val xs = ArrayList<Float>(size)
         val ys = ArrayList<Float>(size)
         for (index in actors.indices) {
-            val visible = clips[index] == null
-            xs.add(if (visible) rects[index].x + rects[index].width / 2 else Float.MAX_VALUE / 4)
-            ys.add(if (visible) rects[index].y + rects[index].height / 2 else Float.MAX_VALUE / 4)
+            val ok = eligible(index)
+            xs.add(if (ok) rects[index].x + rects[index].width / 2 else FAR_AWAY)
+            ys.add(if (ok) rects[index].y + rects[index].height / 2 else FAR_AWAY)
         }
         return FocusMath.nearestIndex(xs, ys, x, y)
     }
 
     companion object {
+        /** Off-screen stand-in for a candidate [nearestIndex] must not pick. */
+        private const val FAR_AWAY = Float.MAX_VALUE / 4
+
         /**
          *  Whether [actor] can take focus. [allowDisabled] keeps a widget that is disabled (or made untouchable) after it
          *  took focus: the religion pickers disable the belief button the player just selected, and the ring must stay
@@ -194,10 +209,13 @@ class FocusCandidates {
             return actions.isNotEmpty()
         }
 
+        /** A destructive button: red, the skin's "negative" style (Disband, Exit, Declare war...). */
+        fun isDestructive(actor: Actor): Boolean = actor is TextButton && actor.style === negativeStyle()
+
         fun defaultRank(actor: Actor): Int {
-            // A destructive button (red, the skin's "negative" style: Disband, Exit...) is never the default, even when
-            // bound to Confirm, so A pressed twice can't disband a unit
-            if (actor is TextButton && actor.style === negativeStyle()) return FocusMath.RANK_NEGATIVE
+            // A destructive button is never the default, even when bound to Confirm, so A pressed twice can't disband a
+            // unit
+            if (isDestructive(actor)) return FocusMath.RANK_NEGATIVE
             val shortcuts = ActorAttachments.getOrNull(actor)?.keyShortcuts
             if (shortcuts != null) {
                 if (KeyboardBindings[KeyboardBinding.Confirm] in shortcuts) return FocusMath.RANK_CONFIRM
